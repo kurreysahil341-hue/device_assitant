@@ -74,7 +74,8 @@ fun SettingsScreen(
     onRequestPermission: (String) -> Unit,
     onOpenAppSettings: () -> Unit,
     onClearHistory: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onWakeWordChanged: (Boolean) -> Unit = {}
 ) {
     val language = settings.preferredLanguage
     val darkTheme = settings.darkModeOverride ?: isSystemInDarkTheme()
@@ -198,6 +199,21 @@ fun SettingsScreen(
                     ),
                     checked = settings.preferDirectCall,
                     onCheckedChange = onPreferDirectCallChanged
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                ToggleSettingRow(
+                    title = pick(
+                        language,
+                        "Background Wake Word (\"Hey Naina\")",
+                        "बैकग्राउंड वेक वर्ड (\"Hey Naina\")"
+                    ),
+                    subtitle = pick(
+                        language,
+                        "Keep listening in background offline & online and activate on \"Hey Naina\"",
+                        "ऑफ़लाइन और ऑनलाइन बैकग्राउंड में सुनते रहें और \"Hey Naina\" बोलने पर सक्रिय हों"
+                    ),
+                    checked = settings.wakeWordEnabled,
+                    onCheckedChange = onWakeWordChanged
                 )
             }
 

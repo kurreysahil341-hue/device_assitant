@@ -29,10 +29,16 @@ class CommandProcessor @Inject constructor() {
 
     fun process(rawText: String, preferredLanguage: AssistantLanguage): VoiceCommand {
         val sanitized = InputSanitizer.sanitizeCommandText(rawText)
-        val detectedLang = detectLanguage(sanitized, preferredLanguage)
-        val intent = parseIntent(sanitized)
+        val wakeMatch = WakeWordDetector.detect(sanitized)
+        val effectiveText = if (wakeMatch.matched && wakeMatch.trailingCommand.isNotBlank()) {
+            wakeMatch.trailingCommand
+        } else {
+            sanitized
+        }
+        val detectedLang = detectLanguage(effectiveText, preferredLanguage)
+        val intent = parseIntent(effectiveText)
         return VoiceCommand(
-            rawText = sanitized,
+            rawText = effectiveText,
             language = detectedLang,
             intent = intent
         )

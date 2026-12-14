@@ -1,4 +1,5 @@
 import { AssistantLanguage, LANGUAGE_META } from '../domain/models';
+import { WakeWordDetector } from '../domain/wakeWordDetector';
 import { pick } from '../utils/bilingualTextProvider';
 
 interface SpeechRecognitionAlternativeLike {
@@ -286,6 +287,114 @@ export class WebSpeechController {
     if (this.audioContext) {
       void this.audioContext.close().catch(() => undefined);
       this.audioContext = null;
+    }
+  }
+}
+
+export class WebWakeWordListener {
+  private recognition: SpeechRecognitionLike | null = null;
+  private restartTimer: number | null = null;
+  private active = false;
+  private permissionBlocked = false;
+
+  isSupported(): boolean {
+    return getSpeechRecognitionCtor() !== null;
+  }
+
+  start(
+    language: AssistantLanguage,
+    onWakeDetected: (trailingCommand: string) => void,
+    onRunningChange?: (running: boolean) => void
+  ): void {
+    this.stop(onRunningChange);
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor || this.permissionBlocked) {
+      onRunningChange?.(false);
+      return;
+    }
+
+    this.active = true;
+    const launch = () => {
+      if (!this.active || this.permissionBlocked) {
+        onRunningChange?.(false);
+        return;
+      }
+
+      const recognition = new Ctor();
+      recognition.lang = LANGUAGE_META[language].speechLocaleTag;
+      recognition.interimResults = true;
+      recognition.continuous = true;
+      recognition.maxAlternatives = 3;
+
+      recognition.onstart = () => {
+        onRunningChange?.(true);
+      };
+
+      recognition.onresult = (event) => {
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i];
+          if (!res.isFinal) continue;
+          const transcript = (res[0]?.transcript ?? '').trim();
+          const match = WakeWordDetector.detect(transcript);
+          if (match.matched) {
+            this.stop(onRunningChange);
+            onWakeDetected(match.trailingCommand);
+            return;
+          }
+        }
+      };
+
+      recognition.onerror = (event) => {
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          this.permissionBlocked = true;
+          this.stop(onRunningChange);
+        }
+      };
+
+      recognition.onend = () => {
+        this.recognition = null;
+        if (this.active && !this.permissionBlocked) {
+          this.clearTimer();
+          this.restartTimer = window.setTimeout(() => launch(), 450);
+        } else {
+          onRunningChange?.(false);
+        }
+      };
+
+      this.recognition = recognition;
+      try {
+        recognition.start();
+      } catch {
+        this.recognition = null;
+        onRunningChange?.(false);
+      }
+    };
+
+    launch();
+  }
+
+  resetPermissionBlock(): void {
+    this.permissionBlocked = false;
+  }
+
+  stop(onRunningChange?: (running: boolean) => void): void {
+    this.active = false;
+    this.clearTimer();
+    if (this.recognition) {
+      try {
+        this.recognition.abort();
+      } catch {
+        // ignore
+      }
+      this.recognition = null;
+    }
+    onRunningChange?.(false);
+  }
+
+  private clearTimer(): void {
+    if (this.restartTimer !== null) {
+      window.clearTimeout(this.restartTimer);
+      this.restartTimer = null;
     }
   }
 }

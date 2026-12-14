@@ -58,13 +58,15 @@ class SettingsRepositoryImpl @Inject constructor(
                         "light" -> false
                         else -> null
                     }
+                    val wakeWordEnabled = prefs[KEY_WAKE_WORD] ?: true
                     AssistantSettings(
                         preferredLanguage = language,
                         aiBackendUrl = secureStorageRepository.getAiBackendUrl(),
                         hasAuthToken = secureStorageRepository.hasAiAuthToken(),
                         autoSpeakResponses = autoSpeak,
                         preferDirectCall = preferDirectCall,
-                        darkModeOverride = darkMode
+                        darkModeOverride = darkMode,
+                        wakeWordEnabled = wakeWordEnabled
                     )
                 }
                 .collect { loaded ->
@@ -128,10 +130,15 @@ class SettingsRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun setWakeWordEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_WAKE_WORD] = enabled }
+    }
+
     private companion object {
         val KEY_LANGUAGE = stringPreferencesKey("preferred_language")
         val KEY_AUTO_SPEAK = booleanPreferencesKey("auto_speak")
         val KEY_PREFER_DIRECT_CALL = booleanPreferencesKey("prefer_direct_call")
         val KEY_DARK_MODE = stringPreferencesKey("dark_mode_override")
+        val KEY_WAKE_WORD = booleanPreferencesKey("wake_word_enabled")
     }
 }

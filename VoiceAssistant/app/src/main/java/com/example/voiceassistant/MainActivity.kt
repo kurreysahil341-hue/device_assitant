@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.voiceassistant.data.speech.WakeWordCoordinator
 import com.example.voiceassistant.domain.repository.NetworkRepository
 import com.example.voiceassistant.presentation.screens.MainScreen
 import com.example.voiceassistant.presentation.screens.SettingsScreen
@@ -32,9 +33,11 @@ import com.example.voiceassistant.presentation.viewmodel.AssistantUiEvent
 import com.example.voiceassistant.presentation.viewmodel.PermissionViewModel
 import com.example.voiceassistant.presentation.viewmodel.SettingsViewModel
 import com.example.voiceassistant.presentation.viewmodel.VoiceAssistantViewModel
+import com.example.voiceassistant.service.WakeWordService
 import com.example.voiceassistant.utils.BilingualTextProvider.pick
 import com.example.voiceassistant.utils.InputSanitizer
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
 import javax.inject.Inject
 
 private object Routes {
@@ -48,6 +51,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var networkRepository: NetworkRepository
 
+    @Inject
+    lateinit var wakeWordCoordinator: WakeWordCoordinator
+
     private val assistantViewModel: VoiceAssistantViewModel by viewModels()
     private val permissionViewModel: PermissionViewModel by viewModels()
 
@@ -58,6 +64,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val uiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
             val permissionState by permissionViewModel.uiState.collectAsStateWithLifecycle()
+            val isWakeServiceRunning by wakeWordCoordinator.isServiceRunning.collectAsStateWithLifecycle()
+            val pendingWakeEvent by wakeWordCoordinator.pendingWakeEvent.collectAsStateWithLifecycle()
             val navController = rememberNavController()
             var pendingPermissionKey by remember { mutableStateOf<String?>(null) }
 
@@ -81,6 +89,26 @@ class MainActivity : ComponentActivity() {
                     if (permission == Manifest.permission.RECORD_AUDIO) {
                         assistantViewModel.startListening(hasRecordAudioPermission = true)
                     }
+                }
+            }
+
+            LaunchedEffect(uiState.settings.wakeWordEnabled, permissionState.snapshot.recordAudioGranted) {
+                syncWakeWordService(
+                    wakeEnabled = uiState.settings.wakeWordEnabled,
+                    hasMicPermission = permissionState.snapshot.recordAudioGranted
+                )
+            }
+
+            LaunchedEffect(pendingWakeEvent) {
+                val event = pendingWakeEvent ?: return@LaunchedEffect
+                wakeWordCoordinator.consumeWakeEvent(event.id)
+                if (event.trailingCommand.isNotBlank()) {
+                    assistantViewModel.handleCommandText(event.trailingCommand)
+                } else {
+                    delay(180L)
+                    assistantViewModel.startListening(
+                        hasRecordAudioPermission = permissionViewModel.isGranted(Manifest.permission.RECORD_AUDIO)
+                    )
                 }
             }
 
@@ -148,7 +176,19 @@ class MainActivity : ComponentActivity() {
                                 permissionViewModel.dismissPrompt()
                                 openApplicationSettings()
                             },
-                            onDismissPermissionDialog = { permissionViewModel.dismissPrompt() }
+                            onDismissPermissionDialog = { permissionViewModel.dismissPrompt() },
+                            isWakeServiceRunning = isWakeServiceRunning,
+                            onToggleWakeWord = {
+                                val hasMic = permissionViewModel.isGranted(Manifest.permission.RECORD_AUDIO)
+                                if (!hasMic) {
+                                    permissionViewModel.requestFeaturePermission(
+                                        permission = Manifest.permission.RECORD_AUDIO,
+                                        language = uiState.settings.preferredLanguage
+                                    )
+                                } else {
+                                    assistantViewModel.toggleWakeWord()
+                                }
+                            }
                         )
                     }
 
@@ -179,7 +219,16 @@ class MainActivity : ComponentActivity() {
                                 )
                             },
                             onOpenAppSettings = { openApplicationSettings() },
-                            onClearHistory = { settingsViewModel.clearHistory() }
+                            onClearHistory = { settingsViewModel.clearHistory() },
+                            onWakeWordChanged = { enabled ->
+                                if (enabled && !permissionViewModel.isGranted(Manifest.permission.RECORD_AUDIO)) {
+                                    permissionViewModel.requestFeaturePermission(
+                                        permission = Manifest.permission.RECORD_AUDIO,
+                                        language = settingsState.preferredLanguage
+                                    )
+                                }
+                                settingsViewModel.setWakeWordEnabled(enabled)
+                            }
                         )
                     }
                 }
@@ -192,6 +241,18 @@ class MainActivity : ComponentActivity() {
         permissionViewModel.refreshPermissions()
         networkRepository.startMonitoring()
         networkRepository.refreshNetworkState()
+        syncWakeWordService(
+            wakeEnabled = assistantViewModel.uiState.value.settings.wakeWordEnabled,
+            hasMicPermission = permissionViewModel.isGranted(Manifest.permission.RECORD_AUDIO)
+        )
+    }
+
+    private fun syncWakeWordService(wakeEnabled: Boolean, hasMicPermission: Boolean) {
+        if (wakeEnabled && hasMicPermission) {
+            WakeWordService.start(this)
+        } else {
+            WakeWordService.stop(this)
+        }
     }
 
     private fun launchIntentSafely(intent: Intent, onError: (String) -> Unit) {

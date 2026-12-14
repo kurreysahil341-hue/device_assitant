@@ -100,6 +100,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setWakeWordEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setWakeWordEnabled(enabled)
+        }
+    }
+
     fun setDarkModeOverride(darkMode: Boolean?) {
         viewModelScope.launch {
             settingsRepository.setDarkModeOverride(darkMode)

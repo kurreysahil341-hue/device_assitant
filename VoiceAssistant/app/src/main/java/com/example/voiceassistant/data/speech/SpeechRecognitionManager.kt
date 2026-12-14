@@ -29,7 +29,8 @@ sealed interface SpeechEvent {
 
 @Singleton
 class SpeechRecognitionManager @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val wakeWordCoordinator: WakeWordCoordinator
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
@@ -51,6 +52,7 @@ class SpeechRecognitionManager @Inject constructor(
         mainHandler.post {
             if (!isAvailable()) {
                 _isListening.value = false
+                wakeWordCoordinator.setForegroundSpeechActive(false)
                 _events.tryEmit(
                     SpeechEvent.Error(
                         SpeechRecognizer.ERROR_CLIENT,
@@ -65,6 +67,7 @@ class SpeechRecognitionManager @Inject constructor(
             }
 
             try {
+                wakeWordCoordinator.setForegroundSpeechActive(true)
                 if (speechRecognizer == null) {
                     speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
                         setRecognitionListener(createListener())
@@ -90,6 +93,7 @@ class SpeechRecognitionManager @Inject constructor(
                 speechRecognizer?.startListening(intent)
             } catch (e: Exception) {
                 _isListening.value = false
+                wakeWordCoordinator.setForegroundSpeechActive(false)
                 _events.tryEmit(
                     SpeechEvent.Error(
                         SpeechRecognizer.ERROR_CLIENT,
@@ -108,6 +112,7 @@ class SpeechRecognitionManager @Inject constructor(
         mainHandler.post {
             _isListening.value = false
             _rmsDb.value = 0f
+            wakeWordCoordinator.setForegroundSpeechActive(false)
             try {
                 speechRecognizer?.stopListening()
             } catch (_: Exception) {
@@ -119,6 +124,7 @@ class SpeechRecognitionManager @Inject constructor(
         mainHandler.post {
             _isListening.value = false
             _rmsDb.value = 0f
+            wakeWordCoordinator.setForegroundSpeechActive(false)
             try {
                 speechRecognizer?.cancel()
             } catch (_: Exception) {
@@ -130,6 +136,7 @@ class SpeechRecognitionManager @Inject constructor(
         mainHandler.post {
             _isListening.value = false
             _rmsDb.value = 0f
+            wakeWordCoordinator.setForegroundSpeechActive(false)
             try {
                 speechRecognizer?.destroy()
             } catch (_: Exception) {
@@ -155,17 +162,20 @@ class SpeechRecognitionManager @Inject constructor(
         override fun onEndOfSpeech() {
             _isListening.value = false
             _rmsDb.value = 0f
+            wakeWordCoordinator.setForegroundSpeechActive(false)
         }
 
         override fun onError(error: Int) {
             _isListening.value = false
             _rmsDb.value = 0f
+            wakeWordCoordinator.setForegroundSpeechActive(false)
             _events.tryEmit(SpeechEvent.Error(error, mapErrorMessage(error, currentLanguage)))
         }
 
         override fun onResults(results: Bundle?) {
             _isListening.value = false
             _rmsDb.value = 0f
+            wakeWordCoordinator.setForegroundSpeechActive(false)
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             val best = matches?.firstOrNull()?.trim().orEmpty()
             if (best.isNotBlank()) {

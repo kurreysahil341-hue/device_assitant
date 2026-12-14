@@ -14,6 +14,7 @@ import {
   VoiceHistoryItem,
 } from './domain/models';
 import { executeCommand } from './domain/executeCommandUseCase';
+import { WakeWordDetector } from './domain/wakeWordDetector';
 import {
   ContactRepository,
   DeviceSecurityChecker,
@@ -24,7 +25,11 @@ import {
   SettingsRepository,
   readBrowserNetworkState,
 } from './data/repositories';
-import { TextToSpeechManager, WebSpeechController } from './data/speechManagers';
+import {
+  TextToSpeechManager,
+  WebSpeechController,
+  WebWakeWordListener,
+} from './data/speechManagers';
 import { pick } from './utils/bilingualTextProvider';
 import { MainScreen } from './screens/MainScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
@@ -92,14 +97,19 @@ export function App() {
     useState<PermissionPromptState | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<SecureSaveFeedback>('Idle');
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [isWakeListeningActive, setIsWakeListeningActive] = useState(false);
   const [securityAssessment] = useState(() => DeviceSecurityChecker.assess());
 
   const lastPendingCallQueryRef = useRef<string | null>(null);
   const speechControllerRef = useRef<WebSpeechController | null>(null);
+  const wakeListenerRef = useRef<WebWakeWordListener | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!speechControllerRef.current) {
     speechControllerRef.current = new WebSpeechController();
+  }
+  if (!wakeListenerRef.current) {
+    wakeListenerRef.current = new WebWakeWordListener();
   }
 
   // Theme resolution (System / Light / Dark)
@@ -133,6 +143,7 @@ export function App() {
   useEffect(() => {
     return () => {
       speechControllerRef.current?.cancel();
+      wakeListenerRef.current?.stop();
       TextToSpeechManager.stop();
     };
   }, []);
@@ -276,6 +287,19 @@ export function App() {
     async (rawText: string) => {
       const clean = rawText.trim();
       if (!clean) return;
+
+      const wakeCheck = WakeWordDetector.detect(clean);
+      if (wakeCheck.matched && !wakeCheck.trailingCommand) {
+        const ack = pick(
+          settings.preferredLanguage,
+          "Yes, I'm listening. Speak your command.",
+          'हाँ, मैं सुन रही हूँ। अपना कमांड बोलें।'
+        );
+        setLastResponseText(ack);
+        speakResponse(ack, settings.preferredLanguage);
+        return;
+      }
+
       setStatus({ type: 'Processing' });
       const { command, result } = await executeCommand({
         rawText: clean,
@@ -292,10 +316,12 @@ export function App() {
       permissions,
       settings.aiBackendUrl,
       settings.preferredLanguage,
+      speakResponse,
     ]
   );
 
   const startVoiceListening = useCallback(() => {
+    wakeListenerRef.current?.stop(setIsWakeListeningActive);
     TextToSpeechManager.stop();
     setContactSelection(null);
     setPendingCallRequest(null);
@@ -329,6 +355,49 @@ export function App() {
       },
     });
   }, [handleCommandText, settings.preferredLanguage]);
+
+  // Continuous "Hey Naina" wake word listener (offline & online)
+  useEffect(() => {
+    const wakeListener = wakeListenerRef.current;
+    if (!wakeListener) return;
+
+    const shouldRun =
+      settings.wakeWordEnabled &&
+      permissions.recordAudioGranted &&
+      status.type !== 'Listening' &&
+      status.type !== 'Processing' &&
+      status.type !== 'Speaking';
+
+    if (!shouldRun) {
+      wakeListener.stop(setIsWakeListeningActive);
+      return;
+    }
+
+    wakeListener.start(
+      settings.preferredLanguage,
+      (trailingCommand) => {
+        if (trailingCommand.trim()) {
+          void handleCommandText(trailingCommand);
+        } else {
+          window.setTimeout(() => {
+            startVoiceListening();
+          }, 180);
+        }
+      },
+      setIsWakeListeningActive
+    );
+
+    return () => {
+      wakeListener.stop(setIsWakeListeningActive);
+    };
+  }, [
+    handleCommandText,
+    permissions.recordAudioGranted,
+    settings.preferredLanguage,
+    settings.wakeWordEnabled,
+    startVoiceListening,
+    status.type,
+  ]);
 
   const handleMicClick = () => {
     if (status.type === 'Listening') {
@@ -391,6 +460,7 @@ export function App() {
     }
 
     if (prompt.permission === 'RECORD_AUDIO') {
+      wakeListenerRef.current?.resetPermissionBlock();
       startVoiceListening();
     } else if (prompt.permission === 'CALL_PHONE') {
       setPendingCallRequest((cur) => (cur ? { ...cur, hasCallPermission: true } : cur));
@@ -509,6 +579,15 @@ export function App() {
           onPreferDirectCallChanged={(enabled) =>
             updateSettings((prev) => ({ ...prev, preferDirectCall: enabled }))
           }
+          onWakeWordChanged={(enabled) => {
+            if (enabled && !permissions.recordAudioGranted) {
+              setActivePermissionPrompt(
+                buildPermissionPrompt('RECORD_AUDIO', settings.preferredLanguage)
+              );
+            }
+            wakeListenerRef.current?.resetPermissionBlock();
+            updateSettings((prev) => ({ ...prev, wakeWordEnabled: enabled }));
+          }}
           onThemeModeChanged={(darkMode) =>
             updateSettings((prev) => ({ ...prev, darkModeOverride: darkMode }))
           }
@@ -623,6 +702,20 @@ export function App() {
           }}
           onDismissPermissionDialog={() => setActivePermissionPrompt(null)}
           onDismissCamera={() => setCameraOpen(false)}
+          isWakeListeningActive={isWakeListeningActive}
+          onToggleWakeWord={() => {
+            if (!permissions.recordAudioGranted) {
+              setActivePermissionPrompt(
+                buildPermissionPrompt('RECORD_AUDIO', settings.preferredLanguage)
+              );
+              return;
+            }
+            wakeListenerRef.current?.resetPermissionBlock();
+            updateSettings((prev) => ({
+              ...prev,
+              wakeWordEnabled: !prev.wakeWordEnabled,
+            }));
+          }}
         />
       )}
     </>

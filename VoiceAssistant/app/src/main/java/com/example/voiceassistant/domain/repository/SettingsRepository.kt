@@ -13,4 +13,5 @@ interface SettingsRepository {
     suspend fun setAutoSpeakResponses(enabled: Boolean)
     suspend fun setPreferDirectCall(enabled: Boolean)
     suspend fun setDarkModeOverride(darkMode: Boolean?)
+    suspend fun setWakeWordEnabled(enabled: Boolean)
 }

@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.voiceassistant.domain.model.AssistantLanguage
+import com.example.voiceassistant.domain.model.AssistantStatus
 import com.example.voiceassistant.domain.model.NetworkState
 import com.example.voiceassistant.presentation.theme.StatusOfflineAmber
 import com.example.voiceassistant.presentation.theme.StatusOnlineGreen

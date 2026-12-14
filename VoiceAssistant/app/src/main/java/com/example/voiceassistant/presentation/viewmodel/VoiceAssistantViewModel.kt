@@ -452,6 +452,12 @@ class VoiceAssistantViewModel @Inject constructor(
         }
     }
 
+    fun toggleWakeWord() {
+        viewModelScope.launch {
+            settingsRepository.setWakeWordEnabled(!_uiState.value.settings.wakeWordEnabled)
+        }
+    }
+
     fun onLaunchActivityFailed(message: String) {
         _uiState.update {
             it.copy(

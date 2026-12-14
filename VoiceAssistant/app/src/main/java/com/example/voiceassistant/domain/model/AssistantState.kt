@@ -29,5 +29,6 @@ data class AssistantSettings(
     val hasAuthToken: Boolean = false,
     val autoSpeakResponses: Boolean = true,
     val preferDirectCall: Boolean = true,
-    val darkModeOverride: Boolean? = null
+    val darkModeOverride: Boolean? = null,
+    val wakeWordEnabled: Boolean = true
 )

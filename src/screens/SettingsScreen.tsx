@@ -34,6 +34,7 @@ interface SettingsScreenProps {
   onClearFeedback: () => void;
   onAutoSpeakChanged: (enabled: boolean) => void;
   onPreferDirectCallChanged: (enabled: boolean) => void;
+  onWakeWordChanged: (enabled: boolean) => void;
   onThemeModeChanged: (darkMode: boolean | null) => void;
   onRequestPermission: (permission: PermissionName) => void;
   onTogglePermission: (permission: PermissionName, granted: boolean) => void;
@@ -56,6 +57,7 @@ export function SettingsScreen({
   onClearFeedback,
   onAutoSpeakChanged,
   onPreferDirectCallChanged,
+  onWakeWordChanged,
   onThemeModeChanged,
   onRequestPermission,
   onTogglePermission,
@@ -230,6 +232,20 @@ export function SettingsScreen({
                 )}
                 checked={settings.preferDirectCall}
                 onChange={onPreferDirectCallChanged}
+              />
+              <ToggleSettingRow
+                title={pick(
+                  language,
+                  'Background Wake Word ("Hey Naina")',
+                  'बैकग्राउंड वेक वर्ड ("Hey Naina")'
+                )}
+                subtitle={pick(
+                  language,
+                  'Keep listening offline & online and activate automatically on "Hey Naina"',
+                  'ऑफ़लाइन और ऑनलाइन सुनते रहें और "Hey Naina" बोलने पर सक्रिय हों'
+                )}
+                checked={settings.wakeWordEnabled}
+                onChange={onWakeWordChanged}
               />
             </div>
           </SettingsSectionCard>

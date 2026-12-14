@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  Ear,
   ExternalLink,
   Languages,
   Send,
@@ -64,6 +65,8 @@ interface MainScreenProps {
   onOpenAppSettingsFromPrompt: () => void;
   onDismissPermissionDialog: () => void;
   onDismissCamera: () => void;
+  isWakeListeningActive: boolean;
+  onToggleWakeWord: () => void;
 }
 
 export function MainScreen({
@@ -98,6 +101,8 @@ export function MainScreen({
   onOpenAppSettingsFromPrompt,
   onDismissPermissionDialog,
   onDismissCamera,
+  isWakeListeningActive,
+  onToggleWakeWord,
 }: MainScreenProps) {
   const [commandInput, setCommandInput] = useState('');
   const language: AssistantLanguage = settings.preferredLanguage;
@@ -238,6 +243,33 @@ export function MainScreen({
               isOffline={!networkState.hasInternet}
               language={language}
             />
+
+            <button
+              type="button"
+              onClick={onToggleWakeWord}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-opacity hover:opacity-85 cursor-pointer"
+              style={{
+                backgroundColor:
+                  settings.wakeWordEnabled && permissions.recordAudioGranted
+                    ? 'var(--md-secondary-container)'
+                    : 'var(--md-surface-variant)',
+                color:
+                  settings.wakeWordEnabled && permissions.recordAudioGranted
+                    ? 'var(--md-on-secondary-container)'
+                    : 'var(--md-on-surface-variant)',
+              }}
+            >
+              <Ear className="h-3.5 w-3.5" />
+              <span>
+                {!settings.wakeWordEnabled
+                  ? pick(language, '"Hey Naina" Off', '"Hey Naina" बंद')
+                  : !permissions.recordAudioGranted
+                    ? pick(language, 'Tap to enable "Hey Naina"', '"Hey Naina" चालू करने के लिए दबाएं')
+                    : isWakeListeningActive
+                      ? pick(language, '"Hey Naina" Background Active', '"Hey Naina" सक्रिय')
+                      : pick(language, '"Hey Naina" Standby', '"Hey Naina" तैयार')}
+              </span>
+            </button>
 
             <div className="mt-3">
               <AnimatedMicButton

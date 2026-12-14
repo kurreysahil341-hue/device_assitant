@@ -46,33 +46,12 @@ jobs:
           AI_BACKEND_URL: ${{ secrets.AI_BACKEND_URL }}
         run: gradle assembleDebug
 
-      - name: Build Release APK (Signed if Keystore Secrets Configured)
-        env:
-          AI_BACKEND_URL: ${{ secrets.AI_BACKEND_URL }}
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > app/release.keystore
-            export KEYSTORE_FILE="release.keystore"
-          fi
-          gradle assembleRelease
-
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: voice-assistant-debug-apk
           path: VoiceAssistant/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-      - name: Upload Release APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: voice-assistant-release-apk
-          path: VoiceAssistant/app/build/outputs/apk/release/*.apk
-          if-no-files-found: ignore
 
       - name: Upload Unit Test Reports
         if: always()

@@ -46,6 +46,7 @@ export interface AssistantSettings {
   hasAuthToken: boolean;
   autoSpeakResponses: boolean;
   preferDirectCall: boolean;
+  wakeWordEnabled: boolean;
   darkModeOverride: boolean | null;
 }
 

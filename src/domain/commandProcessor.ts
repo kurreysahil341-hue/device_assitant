@@ -6,6 +6,7 @@ import {
 } from './models';
 import { InputSanitizer } from '../utils/inputSanitizer';
 import { PhoneNumberValidator } from '../utils/phoneNumberValidator';
+import { WakeWordDetector } from './wakeWordDetector';
 
 const HINDI_UNICODE_REGEX = /[\u0900-\u097F]/;
 const URL_REGEX =
@@ -274,8 +275,13 @@ export const CommandProcessor = {
 
   process(rawText: string, preferredLanguage: AssistantLanguage): VoiceCommand {
     const sanitized = InputSanitizer.sanitizeCommandText(rawText);
-    const language = this.detectLanguage(sanitized, preferredLanguage);
-    const intent = this.parseIntent(sanitized);
-    return { rawText: sanitized, language, intent };
+    const wakeMatch = WakeWordDetector.detect(sanitized);
+    const effectiveText =
+      wakeMatch.matched && wakeMatch.trailingCommand
+        ? wakeMatch.trailingCommand
+        : sanitized;
+    const language = this.detectLanguage(effectiveText, preferredLanguage);
+    const intent = this.parseIntent(effectiveText);
+    return { rawText: effectiveText, language, intent };
   },
 };

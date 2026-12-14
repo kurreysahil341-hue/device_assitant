@@ -154,6 +154,7 @@ export const SettingsRepository = {
       hasAuthToken: secrets.authToken.length > 0,
       autoSpeakResponses: saved.autoSpeakResponses ?? true,
       preferDirectCall: saved.preferDirectCall ?? true,
+      wakeWordEnabled: saved.wakeWordEnabled ?? true,
       darkModeOverride: saved.darkModeOverride === undefined ? null : saved.darkModeOverride,
     };
   },
@@ -163,6 +164,7 @@ export const SettingsRepository = {
       preferredLanguage: settings.preferredLanguage,
       autoSpeakResponses: settings.autoSpeakResponses,
       preferDirectCall: settings.preferDirectCall,
+      wakeWordEnabled: settings.wakeWordEnabled,
       darkModeOverride: settings.darkModeOverride,
     });
   },

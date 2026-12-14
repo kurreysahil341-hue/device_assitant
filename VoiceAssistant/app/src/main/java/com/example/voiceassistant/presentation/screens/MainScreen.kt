@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -76,7 +77,9 @@ fun MainScreen(
     onProceedPermission: (String) -> Unit,
     onOpenAppSettings: () -> Unit,
     onDismissPermissionDialog: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isWakeServiceRunning: Boolean = false,
+    onToggleWakeWord: () -> Unit = {}
 ) {
     val language = uiState.settings.preferredLanguage
     val darkTheme = uiState.settings.darkModeOverride ?: isSystemInDarkTheme()
@@ -227,6 +230,66 @@ fun MainScreen(
                         isOffline = uiState.networkState.isOffline,
                         language = language
                     )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val wakeActive = uiState.settings.wakeWordEnabled && permissionState.snapshot.recordAudioGranted
+                    Surface(
+                        onClick = onToggleWakeWord,
+                        shape = RoundedCornerShape(50),
+                        color = if (wakeActive) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Hearing,
+                                contentDescription = null,
+                                tint = if (wakeActive) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = when {
+                                    !uiState.settings.wakeWordEnabled -> pick(
+                                        language,
+                                        "\"Hey Naina\" Off",
+                                        "\"Hey Naina\" बंद"
+                                    )
+                                    !permissionState.snapshot.recordAudioGranted -> pick(
+                                        language,
+                                        "Tap to enable \"Hey Naina\"",
+                                        "\"Hey Naina\" चालू करने के लिए दबाएं"
+                                    )
+                                    isWakeServiceRunning -> pick(
+                                        language,
+                                        "\"Hey Naina\" Background Active",
+                                        "\"Hey Naina\" बैकग्राउंड सक्रिय"
+                                    )
+                                    else -> pick(
+                                        language,
+                                        "\"Hey Naina\" Standby",
+                                        "\"Hey Naina\" तैयार"
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (wakeActive) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
