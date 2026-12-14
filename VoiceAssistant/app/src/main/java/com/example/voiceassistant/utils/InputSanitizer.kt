@@ -1,5 +1,6 @@
 package com.example.voiceassistant.utils
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -115,7 +116,17 @@ object InputSanitizer {
             }
         }
 
-        val resolved = try {
+        val resolvedInfo = try {
+            @Suppress("DEPRECATION")
+            packageManager.resolveActivity(intent, 0)
+                ?: packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        } catch (_: Exception) {
+            null
+        }
+
+        val resolved = resolvedInfo?.activityInfo?.let {
+            ComponentName(it.packageName, it.name)
+        } ?: try {
             intent.resolveActivity(packageManager)
         } catch (_: Exception) {
             null
@@ -130,7 +141,7 @@ object InputSanitizer {
             @Suppress("DEPRECATION")
             packageManager.getActivityInfo(resolved, 0)
         } catch (_: Exception) {
-            null
+            resolvedInfo?.activityInfo
         } ?: return false
 
         return info.exported

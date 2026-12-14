@@ -105,14 +105,15 @@ class DeviceSecurityCheckerImpl @Inject constructor(
                     context.packageName,
                     PackageManager.GET_SIGNING_CERTIFICATES
                 )
-                val signingInfo = info.signingInfo ?: return false
-                signingInfo.apkContentsSigners?.isNotEmpty() == true
+                val signingInfo = info.signingInfo ?: return BuildConfig.DEBUG
+                val signers = signingInfo.apkContentsSigners
+                if (signers.isNullOrEmpty()) BuildConfig.DEBUG else true
             } else {
                 val info = packageManager.getPackageInfo(
                     context.packageName,
                     PackageManager.GET_SIGNATURES
                 )
-                !info.signatures.isNullOrEmpty()
+                if (info.signatures.isNullOrEmpty()) BuildConfig.DEBUG else true
             }
         } catch (_: Exception) {
             // In non-packaged unit test contexts, avoid false-positive tamper alarms when package isn't installed

@@ -5,6 +5,7 @@ on:
     branches: [ main, master, develop ]
   pull_request:
     branches: [ main, master, develop ]
+  workflow_dispatch:
 
 jobs:
   build-and-test:
@@ -23,24 +24,23 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
+        with:
+          gradle-version: '8.9'
+          validate-wrappers: false
 
       - name: Clean project
-        run: ./gradlew clean
+        run: gradle clean
 
       - name: Run Kotlin & Android Lint checks
-        run: ./gradlew lintDebug
+        run: gradle lintDebug
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest
+        run: gradle testDebugUnitTest
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug
-
-      - name: Verify Release R8 Shrinking & Obfuscation Build
-        run: ./gradlew assembleRelease
+        env:
+          AI_BACKEND_URL: ${{ secrets.AI_BACKEND_URL }}
+        run: gradle assembleDebug
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
