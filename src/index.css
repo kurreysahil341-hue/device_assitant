@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+:root {
+  --md-primary: #0d47a1;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #d6e3ff;
+  --md-on-primary-container: #001b3e;
+
+  --md-secondary: #1976d2;
+  --md-on-secondary: #ffffff;
+  --md-secondary-container: #d8e8ff;
+  --md-on-secondary-container: #001d35;
+
+  --md-tertiary: #00838f;
+  --md-on-tertiary: #ffffff;
+  --md-tertiary-container: #b2ebf2;
+  --md-on-tertiary-container: #002022;
+
+  --md-background: #f3f8ff;
+  --md-on-background: #0d1b2a;
+  --md-surface: #ffffff;
+  --md-on-surface: #0d1b2a;
+  --md-surface-variant: #e1ecfa;
+  --md-on-surface-variant: #3e4c5e;
+  --md-outline: #72839a;
+
+  --status-online: #2e7d32;
+  --status-offline: #e65100;
+  --status-error: #d32f2f;
+
+  --bg-gradient: linear-gradient(180deg, #e8f1ff 0%, #d5e6ff 50%, #f4f8ff 100%);
+}
+
+[data-theme="dark"] {
+  --md-primary: #9ecaff;
+  --md-on-primary: #003258;
+  --md-primary-container: #00497d;
+  --md-on-primary-container: #d1e4ff;
+
+  --md-secondary: #64b5f6;
+  --md-on-secondary: #003355;
+  --md-secondary-container: #0b4f82;
+  --md-on-secondary-container: #cfe5ff;
+
+  --md-tertiary: #4dd0e1;
+  --md-on-tertiary: #00363d;
+  --md-tertiary-container: #004f58;
+  --md-on-tertiary-container: #a6eeff;
+
+  --md-background: #061326;
+  --md-on-background: #e4eeff;
+  --md-surface: #0b1c36;
+  --md-on-surface: #e4eeff;
+  --md-surface-variant: #152a4a;
+  --md-on-surface-variant: #b3c7e6;
+  --md-outline: #5a7499;
+
+  --status-online: #66bb6a;
+  --status-offline: #ffb74d;
+  --status-error: #ef5350;
+
+  --bg-gradient: linear-gradient(180deg, #040d1a 0%, #0a2142 50%, #0e3466 100%);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--md-background);
+  color: var(--md-on-background);
+  -webkit-font-smoothing: antialiased;
+}
+
+@keyframes mic-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.24);
+    opacity: 0.15;
+  }
+}
+
+.animate-mic-pulse {
+  animation: mic-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes mic-pulse-speak {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 0.12;
+  }
+}
+
+.animate-mic-pulse-speak {
+  animation: mic-pulse-speak 1.4s ease-in-out infinite;
+}

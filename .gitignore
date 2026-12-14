@@ -1,0 +1,15 @@
+# Web / Node
+node_modules/
+dist/
+.env
+.env.local
+
+# Android / Gradle
+VoiceAssistant/.gradle/
+VoiceAssistant/local.properties
+VoiceAssistant/**/build/
+*.iml
+.idea/
+*.jks
+*.keystore
+.DS_Store

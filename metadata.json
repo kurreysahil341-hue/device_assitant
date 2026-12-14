@@ -1,0 +1,8 @@
+{
+  "name": "Aether Voice",
+  "description": "Offline-first bilingual (English & Hindi) AI voice assistant with local commands, contacts search, network awareness, and encrypted HTTPS backend settings.",
+  "requestFramePermissions": [
+    "microphone",
+    "camera"
+  ]
+}
