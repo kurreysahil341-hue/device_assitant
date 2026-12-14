@@ -26,9 +26,6 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -49,20 +46,19 @@ jobs:
           AI_BACKEND_URL: ${{ secrets.AI_BACKEND_URL }}
         run: ./gradlew assembleDebug
 
-      - name: Decode Release Keystore (if configured)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
-
-      - name: Verify Release R8 Shrinking & Obfuscation Build
+      - name: Build Release APK (Signed if Keystore Secrets Configured)
         env:
           AI_BACKEND_URL: ${{ secrets.AI_BACKEND_URL }}
-          KEYSTORE_FILE: ${{ secrets.KEYSTORE_BASE64 != '' && 'release.keystore' || '' }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
+            export KEYSTORE_FILE="release.keystore"
+          fi
+          ./gradlew assembleRelease
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
