@@ -17,7 +17,9 @@ import javax.inject.Inject
 data class PermissionStatusSnapshot(
     val recordAudioGranted: Boolean = false,
     val readContactsGranted: Boolean = false,
-    val callPhoneGranted: Boolean = false
+    val callPhoneGranted: Boolean = false,
+    val readPhoneStateGranted: Boolean = false,
+    val answerPhoneCallsGranted: Boolean = false
 )
 
 data class PermissionPromptState(
@@ -52,7 +54,9 @@ class PermissionViewModel @Inject constructor(
             val snapshot = PermissionStatusSnapshot(
                 recordAudioGranted = isGranted(Manifest.permission.RECORD_AUDIO),
                 readContactsGranted = isGranted(Manifest.permission.READ_CONTACTS),
-                callPhoneGranted = isGranted(Manifest.permission.CALL_PHONE)
+                callPhoneGranted = isGranted(Manifest.permission.CALL_PHONE),
+                readPhoneStateGranted = isGranted(Manifest.permission.READ_PHONE_STATE),
+                answerPhoneCallsGranted = isGranted(Manifest.permission.ANSWER_PHONE_CALLS)
             )
             val clearedPermanent = state.permanentlyDeniedPermissions.filterNot { isGranted(it) }.toSet()
             state.copy(
@@ -158,6 +162,16 @@ class PermissionViewModel @Inject constructor(
                 "Direct Phone Calling",
                 "डायरेक्ट कॉल अनुमति"
             )
+            Manifest.permission.READ_PHONE_STATE -> pick(
+                language,
+                "Incoming Call Detection",
+                "इनकमिंग कॉल पहचान"
+            )
+            Manifest.permission.ANSWER_PHONE_CALLS -> pick(
+                language,
+                "Answer / Pick Up Calls",
+                "कॉल उठाने की अनुमति"
+            )
             else -> pick(language, "Permission Required", "अनुमति आवश्यक")
         }
     }
@@ -178,6 +192,16 @@ class PermissionViewModel @Inject constructor(
                 language,
                 "Phone call permission allows placing calls directly after your confirmation. Without it, the dialer screen will open instead.",
                 "आपकी पुष्टि के बाद सीधे कॉल करने के लिए यह अनुमति ज़रूरी है। इसके बिना डायलर स्क्रीन खुलेगी।"
+            )
+            Manifest.permission.READ_PHONE_STATE -> pick(
+                language,
+                "Allows Naina to wake up automatically when an incoming call rings.",
+                "इनकमिंग कॉल आने पर नैना के अपने आप एक्टिव होने के लिए यह अनुमति ज़रूरी है।"
+            )
+            Manifest.permission.ANSWER_PHONE_CALLS -> pick(
+                language,
+                "Allows Naina to pick up or reject incoming calls hands-free on your voice command.",
+                "आपकी आवाज़ से इनकमिंग कॉल उठाने या काटने के लिए यह अनुमति ज़रूरी है।"
             )
             else -> pick(
                 language,
@@ -206,6 +230,16 @@ class PermissionViewModel @Inject constructor(
                 language,
                 "Direct call permission is disabled in App Settings. You can enable it there or continue using the dialer fallback.",
                 "डायरेक्ट कॉल अनुमति ऐप सेटिंग्स में बंद है। आप इसे वहाँ चालू कर सकते हैं या डायलर का उपयोग जारी रख सकते हैं।"
+            )
+            Manifest.permission.READ_PHONE_STATE -> pick(
+                language,
+                "Incoming call detection permission is disabled. Open App Settings to enable it.",
+                "कॉल पहचान अनुमति बंद है। चालू करने के लिए ऐप सेटिंग्स खोलें।"
+            )
+            Manifest.permission.ANSWER_PHONE_CALLS -> pick(
+                language,
+                "Call pickup permission is disabled. Open App Settings to allow voice call pickup.",
+                "कॉल उठाने की अनुमति बंद है। चालू करने के लिए ऐप सेटिंग्स खोलें।"
             )
             else -> pick(
                 language,

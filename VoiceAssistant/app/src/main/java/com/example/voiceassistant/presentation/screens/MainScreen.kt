@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Hearing
@@ -27,11 +29,13 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,7 +83,9 @@ fun MainScreen(
     onDismissPermissionDialog: () -> Unit,
     modifier: Modifier = Modifier,
     isWakeServiceRunning: Boolean = false,
-    onToggleWakeWord: () -> Unit = {}
+    onToggleWakeWord: () -> Unit = {},
+    onAnswerIncomingCall: () -> Unit = {},
+    onRejectIncomingCall: () -> Unit = {}
 ) {
     val language = uiState.settings.preferredLanguage
     val darkTheme = uiState.settings.darkModeOverride ?: isSystemInDarkTheme()
@@ -211,6 +217,60 @@ fun MainScreen(
                 }
             }
 
+            if (uiState.isIncomingCallRinging) {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = pick(
+                                language,
+                                "Incoming Call • Naina Active",
+                                "कॉल आ रही है • नैना सक्रिय"
+                            ),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = pick(
+                                language,
+                                "Say \"Pick up\" or \"Reject\"",
+                                "\"उठाओ\" या \"काट दो\" बोलें"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = onAnswerIncomingCall) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Call,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(pick(language, " Pick Up", " उठाएं"))
+                            }
+                            OutlinedButton(onClick = onRejectIncomingCall) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CallEnd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(pick(language, " Reject", " काटें"))
+                            }
+                        }
+                    }
+                }
+            }
+
             // Voice Stage Card
             Card(
                 shape = RoundedCornerShape(28.dp),
@@ -233,7 +293,9 @@ fun MainScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    val wakeActive = uiState.settings.wakeWordEnabled && permissionState.snapshot.recordAudioGranted
+                    val wakeActive = uiState.settings.wakeWordEnabled &&
+                        permissionState.snapshot.recordAudioGranted &&
+                        !uiState.isNainaSleeping
                     Surface(
                         onClick = onToggleWakeWord,
                         shape = RoundedCornerShape(50),
@@ -269,6 +331,11 @@ fun MainScreen(
                                         language,
                                         "Tap to enable \"Hey Naina\"",
                                         "\"Hey Naina\" चालू करने के लिए दबाएं"
+                                    )
+                                    uiState.isNainaSleeping -> pick(
+                                        language,
+                                        "Paused • Say \"Hey Naina on\"",
+                                        "बंद • \"Hey Naina on\" बोलें"
                                     )
                                     isWakeServiceRunning -> pick(
                                         language,

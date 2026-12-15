@@ -7,6 +7,7 @@ import com.example.voiceassistant.MainDispatcherRule
 import com.example.voiceassistant.data.speech.SpeechEvent
 import com.example.voiceassistant.data.speech.SpeechRecognitionManager
 import com.example.voiceassistant.data.speech.TextToSpeechManager
+import com.example.voiceassistant.data.speech.WakeWordCoordinator
 import com.example.voiceassistant.domain.intent.CommandProcessor
 import com.example.voiceassistant.domain.model.AssistantLanguage
 import com.example.voiceassistant.domain.model.AssistantSettings
@@ -66,6 +67,7 @@ class VoiceAssistantViewModelTest {
     private lateinit var speechManager: SpeechRecognitionManager
     private lateinit var ttsManager: TextToSpeechManager
     private lateinit var deviceSecurityChecker: DeviceSecurityChecker
+    private lateinit var wakeWordCoordinator: WakeWordCoordinator
     private lateinit var viewModel: VoiceAssistantViewModel
 
     @Before
@@ -103,6 +105,7 @@ class VoiceAssistantViewModelTest {
         deviceSecurityChecker = mockk {
             every { assess() } returns SecurityAssessment()
         }
+        wakeWordCoordinator = WakeWordCoordinator()
 
         val useCase = ExecuteCommandUseCase(
             commandProcessor = CommandProcessor(),
@@ -121,7 +124,8 @@ class VoiceAssistantViewModelTest {
             executeCommandUseCase = useCase,
             speechRecognitionManager = speechManager,
             textToSpeechManager = ttsManager,
-            deviceSecurityChecker = deviceSecurityChecker
+            deviceSecurityChecker = deviceSecurityChecker,
+            wakeWordCoordinator = wakeWordCoordinator
         )
     }
 
@@ -183,5 +187,45 @@ class VoiceAssistantViewModelTest {
     fun `speech error updates status to Error`() = runTest {
         speechEventsFlow.tryEmit(SpeechEvent.Error(7, "No match"))
         assertTrue(viewModel.uiState.value.status is AssistantStatus.Error)
+    }
+
+    @Test
+    fun `Hey Naina band ho ja pauses assistant and Hey Naina on ho ja wakes it`() = runTest {
+        viewModel.handleCommandText("Hey Naina band ho ja")
+        assertTrue(wakeWordCoordinator.isNainaSleeping.value)
+        assertTrue(viewModel.uiState.value.isNainaSleeping)
+
+        viewModel.handleCommandText("Hey Naina on ho ja")
+        assertTrue(!wakeWordCoordinator.isNainaSleeping.value)
+        assertTrue(!viewModel.uiState.value.isNainaSleeping)
+    }
+
+    @Test
+    fun `nahi nahi mid action cancels pending call and asks kya hua yaar`() = runTest {
+        every { offlineCommandRepository.hasCallPhonePermission() } returns true
+        viewModel.handleCommandText("Call 9876543210")
+        assertNotNull(viewModel.uiState.value.pendingCallRequest)
+
+        viewModel.handleCommandText("नहीं नहीं")
+        assertEquals(null, viewModel.uiState.value.pendingCallRequest)
+        verify { ttsManager.speak("क्या हुआ यार, क्या करूँ?", AssistantLanguage.HINDI) }
+    }
+
+    @Test
+    fun `incoming call auto-activates Naina and pickup answers call`() = runTest {
+        every { offlineCommandRepository.answerIncomingCall(AssistantLanguage.ENGLISH) } returns
+            CommandExecutionResult.SpokenResponse("Picking up.", isOffline = true)
+
+        wakeWordCoordinator.setAppInForeground(true)
+        wakeWordCoordinator.setNainaSleeping(true)
+        wakeWordCoordinator.setIncomingCallRinging(true)
+
+        assertTrue(!wakeWordCoordinator.isNainaSleeping.value)
+        assertTrue(viewModel.uiState.value.isIncomingCallRinging)
+        verify { ttsManager.speak("Incoming call. Pick up?", AssistantLanguage.ENGLISH) }
+
+        viewModel.handleCommandText("pickup")
+        verify { offlineCommandRepository.answerIncomingCall(AssistantLanguage.ENGLISH) }
+        assertTrue(!viewModel.uiState.value.isIncomingCallRinging)
     }
 }

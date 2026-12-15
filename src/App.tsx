@@ -13,6 +13,7 @@ import {
   SecureSaveFeedback,
   VoiceHistoryItem,
 } from './domain/models';
+import { CommandProcessor } from './domain/commandProcessor';
 import { executeCommand } from './domain/executeCommandUseCase';
 import { WakeWordDetector } from './domain/wakeWordDetector';
 import {
@@ -29,6 +30,7 @@ import {
   TextToSpeechManager,
   WebSpeechController,
   WebWakeWordListener,
+  playMicActivationChime,
 } from './data/speechManagers';
 import { pick } from './utils/bilingualTextProvider';
 import { MainScreen } from './screens/MainScreen';
@@ -45,7 +47,11 @@ function buildPermissionPrompt(
       ? pick(language, 'Microphone Access', 'माइक्रोफ़ोन अनुमति')
       : permission === 'READ_CONTACTS'
         ? pick(language, 'Contacts Access', 'कॉन्टैक्ट्स अनुमति')
-        : pick(language, 'Direct Phone Calling', 'डायरेक्ट कॉल अनुमति');
+        : permission === 'READ_PHONE_STATE'
+          ? pick(language, 'Incoming Call Detection', 'इनकमिंग कॉल पहचान')
+          : permission === 'ANSWER_PHONE_CALLS'
+            ? pick(language, 'Answer / Reject Phone Calls', 'कॉल उठाएं / काटें')
+            : pick(language, 'Direct Phone Calling', 'डायरेक्ट कॉल अनुमति');
 
   const rationale =
     customReason ??
@@ -61,11 +67,23 @@ function buildPermissionPrompt(
             'Contacts access lets the assistant find contacts locally on your device for offline calling. Contacts are never uploaded.',
             'ऑफ़लाइन कॉलिंग के लिए डिवाइस पर कॉन्टैक्ट्स खोजने हेतु यह अनुमति ज़रूरी है। कॉन्टैक्ट्स कभी अपलोड नहीं किए जाते।'
           )
-        : pick(
-            language,
-            'Phone call permission allows placing calls directly after your confirmation. Without it, the dialer screen will open instead.',
-            'आपकी पुष्टि के बाद सीधे कॉल करने के लिए यह अनुमति ज़रूरी है। इसके बिना डायलर स्क्रीन खुलेगी।'
-          ));
+        : permission === 'READ_PHONE_STATE'
+          ? pick(
+              language,
+              'Phone state permission lets Naina automatically wake up and listen when an incoming call rings.',
+              'इनकमिंग कॉल आते ही नैना को अपने आप सक्रिय होने के लिए फ़ोन स्टेट अनुमति ज़रूरी है।'
+            )
+          : permission === 'ANSWER_PHONE_CALLS'
+            ? pick(
+                language,
+                'Allow answer phone calls access so Naina can pick up or reject calls when you say so.',
+                'आपके बोलने पर कॉल उठाने या काटने के लिए कॉल अनुमति ज़रूरी है।'
+              )
+            : pick(
+                language,
+                'Phone call permission allows placing calls directly after your confirmation. Without it, the dialer screen will open instead.',
+                'आपकी पुष्टि के बाद सीधे कॉल करने के लिए यह अनुमति ज़रूरी है। इसके बिना डायलर स्क्रीन खुलेगी।'
+              ));
 
   return { permission, title, rationale, isPermanentlyDenied };
 }
@@ -98,9 +116,17 @@ export function App() {
   const [saveFeedback, setSaveFeedback] = useState<SecureSaveFeedback>('Idle');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [isWakeListeningActive, setIsWakeListeningActive] = useState(false);
+  const [isHandsFreeActive, setIsHandsFreeActive] = useState(false);
+  const [isNainaSleeping, setIsNainaSleeping] = useState(false);
+  const [incomingCallRinging, setIncomingCallRinging] = useState(false);
   const [securityAssessment] = useState(() => DeviceSecurityChecker.assess());
 
   const lastPendingCallQueryRef = useRef<string | null>(null);
+  const handsFreeSessionRef = useRef(false);
+  const wakeChimePlayedRef = useRef(false);
+  const isNainaSleepingRef = useRef(false);
+  const incomingCallRingingRef = useRef(false);
+  const startVoiceListeningRef = useRef<() => void>(() => {});
   const speechControllerRef = useRef<WebSpeechController | null>(null);
   const wakeListenerRef = useRef<WebWakeWordListener | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -165,19 +191,45 @@ export function App() {
   );
 
   const speakResponse = useCallback(
-    (text: string, language: AssistantLanguage) => {
+    (
+      text: string,
+      language: AssistantLanguage,
+      options?: { continueHandsFree?: boolean }
+    ) => {
+      const shouldContinue =
+        options?.continueHandsFree ?? handsFreeSessionRef.current;
+
+      const scheduleFollowUpIfActive = () => {
+        if (
+          shouldContinue &&
+          handsFreeSessionRef.current &&
+          !isNainaSleepingRef.current &&
+          permissions.recordAudioGranted
+        ) {
+          window.setTimeout(() => {
+            if (handsFreeSessionRef.current && !isNainaSleepingRef.current) {
+              startVoiceListeningRef.current();
+            }
+          }, 220);
+        }
+      };
+
       if (!settings.autoSpeakResponses || !TextToSpeechManager.isSupported()) {
+        scheduleFollowUpIfActive();
         return;
       }
+
       TextToSpeechManager.speak(
         text,
         language,
         () => setStatus({ type: 'Speaking', text }),
-        () =>
-          setStatus((cur) => (cur.type === 'Speaking' ? { type: 'Idle' } : cur))
+        () => {
+          setStatus((cur) => (cur.type === 'Speaking' ? { type: 'Idle' } : cur));
+          scheduleFollowUpIfActive();
+        }
       );
     },
-    [settings.autoSpeakResponses]
+    [permissions.recordAudioGranted, settings.autoSpeakResponses]
   );
 
   const applyExecutionResult = useCallback(
@@ -218,22 +270,36 @@ export function App() {
 
         case 'NeedsContactSelection': {
           setStatus({ type: 'Idle' });
-          setLastResponseText(result.promptMessage);
+          const voiceList = result.matches
+            .slice(0, 3)
+            .map((m, i) => `${i + 1} ${m.displayName}`)
+            .join(', ');
+          const voicePrompt = `${result.promptMessage} ${voiceList}`;
+          setLastResponseText(voicePrompt);
           setLastActionUrl(undefined);
           setLastActionLabel(undefined);
           setContactSelection({ query: result.query, matches: result.matches });
-          speakResponse(result.promptMessage, language);
+          handsFreeSessionRef.current = permissions.recordAudioGranted;
+          setIsHandsFreeActive(permissions.recordAudioGranted);
+          speakResponse(voicePrompt, language, { continueHandsFree: true });
           break;
         }
 
         case 'NeedsCallConfirmation': {
           setStatus({ type: 'Idle' });
-          setLastResponseText(result.promptMessage);
+          const confirmVoicePrompt = `${result.promptMessage} ${pick(
+            language,
+            'Yes or No?',
+            'हाँ या ना?'
+          )}`;
+          setLastResponseText(confirmVoicePrompt);
           setLastActionUrl(undefined);
           setLastActionLabel(undefined);
           setContactSelection(null);
           setPendingCallRequest(result.request);
-          speakResponse(result.promptMessage, language);
+          handsFreeSessionRef.current = permissions.recordAudioGranted;
+          setIsHandsFreeActive(permissions.recordAudioGranted);
+          speakResponse(confirmVoicePrompt, language, { continueHandsFree: true });
           break;
         }
 
@@ -280,23 +346,292 @@ export function App() {
         }
       }
     },
-    [appendHistory, settings.autoSpeakResponses, speakResponse]
+    [appendHistory, permissions.recordAudioGranted, settings.autoSpeakResponses, speakResponse]
   );
+
+  const handleConfirmCall = useCallback(
+    (forceDialerFallback: boolean) => {
+      if (!pendingCallRequest) return;
+      const useDirectCall =
+        !forceDialerFallback && settings.preferDirectCall && permissions.callPhoneGranted;
+      const telUri = OfflineCommandRepository.buildTelUri(pendingCallRequest.phoneNumber);
+      const targetLabel =
+        pendingCallRequest.displayName ?? pendingCallRequest.phoneNumber;
+      const language = settings.preferredLanguage;
+
+      const spoken = useDirectCall
+        ? pick(language, `Calling ${targetLabel}.`, `${targetLabel} को कॉल कर रही हूँ।`)
+        : pick(language, 'Opening dialer.', 'डायलर खोल रही हूँ।');
+
+      appendHistory({
+        query: `Call ${targetLabel}`,
+        response: spoken,
+        isOffline: true,
+        isError: false,
+        actionUrl: telUri,
+        actionLabel: pick(
+          language,
+          `Dial ${pendingCallRequest.phoneNumber}`,
+          `${pendingCallRequest.phoneNumber} डायल करें`
+        ),
+      });
+
+      handsFreeSessionRef.current = false;
+      wakeChimePlayedRef.current = false;
+      setIsHandsFreeActive(false);
+      setPendingCallRequest(null);
+      setLastResponseText(spoken);
+      setLastActionUrl(telUri);
+      setLastActionLabel(
+        pick(
+          language,
+          `Dial ${pendingCallRequest.phoneNumber}`,
+          `${pendingCallRequest.phoneNumber} डायल करें`
+        )
+      );
+      setStatus({ type: 'Idle' });
+      speakResponse(spoken, language, { continueHandsFree: false });
+    },
+    [
+      appendHistory,
+      pendingCallRequest,
+      permissions.callPhoneGranted,
+      settings.preferDirectCall,
+      settings.preferredLanguage,
+      speakResponse,
+    ]
+  );
+
+  const handleAnswerIncomingCall = useCallback(() => {
+    const language = settings.preferredLanguage;
+    const res = OfflineCommandRepository.answerIncomingCall(
+      language,
+      permissions.answerPhoneCallsGranted
+    );
+    if (res.type !== 'NeedsPermission') {
+      incomingCallRingingRef.current = false;
+      setIncomingCallRinging(false);
+      handsFreeSessionRef.current = false;
+      wakeChimePlayedRef.current = false;
+      setIsHandsFreeActive(false);
+    }
+    applyExecutionResult('Answer call', language, res);
+  }, [applyExecutionResult, permissions.answerPhoneCallsGranted, settings.preferredLanguage]);
+
+  const handleRejectIncomingCall = useCallback(() => {
+    const language = settings.preferredLanguage;
+    const res = OfflineCommandRepository.rejectIncomingCall(
+      language,
+      permissions.answerPhoneCallsGranted
+    );
+    if (res.type !== 'NeedsPermission') {
+      incomingCallRingingRef.current = false;
+      setIncomingCallRinging(false);
+      handsFreeSessionRef.current = false;
+      wakeChimePlayedRef.current = false;
+      setIsHandsFreeActive(false);
+    }
+    applyExecutionResult('Reject call', language, res);
+  }, [applyExecutionResult, permissions.answerPhoneCallsGranted, settings.preferredLanguage]);
+
+  const handleSimulateIncomingCall = useCallback(() => {
+    const language = settings.preferredLanguage;
+    if (!permissions.readPhoneStateGranted) {
+      setActivePermissionPrompt(
+        buildPermissionPrompt('READ_PHONE_STATE', language)
+      );
+      return;
+    }
+    isNainaSleepingRef.current = false;
+    setIsNainaSleeping(false);
+    incomingCallRingingRef.current = true;
+    setIncomingCallRinging(true);
+    playMicActivationChime();
+    wakeChimePlayedRef.current = true;
+    handsFreeSessionRef.current = permissions.recordAudioGranted;
+    setIsHandsFreeActive(permissions.recordAudioGranted);
+    const prompt = pick(language, 'Incoming call. Pick up?', 'कॉल आ रही है। उठाऊँ?');
+    setLastResponseText(prompt);
+    setStatus({ type: 'Idle' });
+    speakResponse(prompt, language, {
+      continueHandsFree: permissions.recordAudioGranted,
+    });
+  }, [permissions.readPhoneStateGranted, permissions.recordAudioGranted, settings.preferredLanguage, speakResponse]);
 
   const handleCommandText = useCallback(
     async (rawText: string) => {
       const clean = rawText.trim();
       if (!clean) return;
 
+      const language = settings.preferredLanguage;
+
+      // Voice Sleep / Off command ("Hey Naina band ho ja", "band ho ja", "sleep")
+      if (CommandProcessor.isNainaOffCommand(clean)) {
+        isNainaSleepingRef.current = true;
+        setIsNainaSleeping(true);
+        handsFreeSessionRef.current = false;
+        wakeChimePlayedRef.current = false;
+        setIsHandsFreeActive(false);
+        setPendingCallRequest(null);
+        setContactSelection(null);
+        TextToSpeechManager.stop();
+        const msg = pick(language, 'Paused.', 'बंद हो गई।');
+        setLastResponseText(msg);
+        setStatus({ type: 'Idle' });
+        speakResponse(msg, language, { continueHandsFree: false });
+        return;
+      }
+
+      // Voice Wake / On command ("Hey Naina on ho ja", "on ho ja", "chalu ho ja")
+      if (CommandProcessor.isNainaOnCommand(clean)) {
+        const wasSleeping = isNainaSleepingRef.current;
+        isNainaSleepingRef.current = false;
+        setIsNainaSleeping(false);
+        handsFreeSessionRef.current = permissions.recordAudioGranted;
+        setIsHandsFreeActive(permissions.recordAudioGranted);
+        if (!wakeChimePlayedRef.current) {
+          playMicActivationChime();
+          wakeChimePlayedRef.current = true;
+        }
+        const msg = wasSleeping
+          ? pick(language, "I'm on.", 'ऑन हो गई।')
+          : pick(language, 'Already on.', 'पहले से ऑन हूँ।');
+        setLastResponseText(msg);
+        setStatus({ type: 'Idle' });
+        speakResponse(msg, language, {
+          continueHandsFree: permissions.recordAudioGranted,
+        });
+        return;
+      }
+
+      // If sleeping, ignore non-wake commands until woken up with "Hey Naina"
       const wakeCheck = WakeWordDetector.detect(clean);
-      if (wakeCheck.matched && !wakeCheck.trailingCommand) {
-        const ack = pick(
-          settings.preferredLanguage,
-          "Yes, I'm listening. Speak your command.",
-          'हाँ, मैं सुन रही हूँ। अपना कमांड बोलें।'
+      if (isNainaSleepingRef.current && !wakeCheck.matched) {
+        return;
+      }
+      if (isNainaSleepingRef.current && wakeCheck.matched) {
+        isNainaSleepingRef.current = false;
+        setIsNainaSleeping(false);
+        if (!wakeChimePlayedRef.current) {
+          playMicActivationChime();
+          wakeChimePlayedRef.current = true;
+        }
+      }
+
+      // Mid-action interruption ("nahi nahi", "नहीं नहीं", "no no", "ruko", "cancel")
+      const interrupt = CommandProcessor.parseInterruptCommand(clean);
+      if (interrupt.interrupted) {
+        TextToSpeechManager.stop();
+        setPendingCallRequest(null);
+        setContactSelection(null);
+        if (interrupt.trailingCommand) {
+          void handleCommandText(interrupt.trailingCommand);
+          return;
+        }
+        const isHindiSpeech =
+          language === 'HINDI' ||
+          /[\u0900-\u097F]/.test(clean) ||
+          /\b(?:nahi|ruko|mat|are|chhodo|rehne)\b/i.test(clean);
+        const askText = isHindiSpeech
+          ? 'क्या हुआ यार, क्या करूँ?'
+          : 'What happened, buddy? What should I do?';
+        const askLang: AssistantLanguage = isHindiSpeech ? 'HINDI' : 'ENGLISH';
+        setLastResponseText(askText);
+        setStatus({ type: 'Idle' });
+        handsFreeSessionRef.current = permissions.recordAudioGranted;
+        setIsHandsFreeActive(permissions.recordAudioGranted);
+        speakResponse(askText, askLang, {
+          continueHandsFree: permissions.recordAudioGranted,
+        });
+        return;
+      }
+
+      // Hands-free incoming call voice pickup/reject
+      if (incomingCallRingingRef.current) {
+        const callDecision = CommandProcessor.parseIncomingCallDecision(clean);
+        if (callDecision === 'ANSWER') {
+          handleAnswerIncomingCall();
+          return;
+        }
+        if (callDecision === 'REJECT') {
+          handleRejectIncomingCall();
+          return;
+        }
+      }
+
+      // Hands-free voice confirmation for pending call dialog
+      if (pendingCallRequest) {
+        const decision = CommandProcessor.parseVoiceConfirmation(clean);
+        if (decision === 'YES') {
+          handleConfirmCall(false);
+          return;
+        }
+        if (decision === 'NO') {
+          setPendingCallRequest(null);
+          const cancelled = pick(
+            language,
+            'Cancelled. What next?',
+            'रद्द। क्या हुआ यार, क्या करूँ?'
+          );
+          setLastResponseText(cancelled);
+          setStatus({ type: 'Idle' });
+          speakResponse(cancelled, language);
+          return;
+        }
+      }
+
+      // Hands-free voice choice for multiple contacts
+      if (contactSelection) {
+        const chosen = CommandProcessor.parseContactSelectionChoice(
+          clean,
+          contactSelection.matches
         );
-        setLastResponseText(ack);
-        speakResponse(ack, settings.preferredLanguage);
+        if (chosen && chosen.phoneNumbers[0]) {
+          const phone = chosen.phoneNumbers[0].number;
+          const prompt = pick(
+            language,
+            `Call ${chosen.displayName}? Yes or No?`,
+            `${chosen.displayName} को कॉल करूँ? हाँ या ना?`
+          );
+          setContactSelection(null);
+          setPendingCallRequest({
+            displayName: chosen.displayName,
+            phoneNumber: phone,
+            hasCallPermission: permissions.callPhoneGranted,
+          });
+          setLastResponseText(prompt);
+          handsFreeSessionRef.current = permissions.recordAudioGranted;
+          setIsHandsFreeActive(permissions.recordAudioGranted);
+          speakResponse(prompt, language, { continueHandsFree: true });
+          return;
+        }
+      }
+
+      if (CommandProcessor.isStopSessionCommand(clean)) {
+        handsFreeSessionRef.current = false;
+        wakeChimePlayedRef.current = false;
+        setIsHandsFreeActive(false);
+        const bye = pick(language, 'Okay.', 'ठीक है।');
+        setLastResponseText(bye);
+        setStatus({ type: 'Idle' });
+        speakResponse(bye, language, { continueHandsFree: false });
+        return;
+      }
+
+      if (wakeCheck.matched && !wakeCheck.trailingCommand) {
+        handsFreeSessionRef.current = permissions.recordAudioGranted;
+        setIsHandsFreeActive(permissions.recordAudioGranted);
+        if (!wakeChimePlayedRef.current) {
+          playMicActivationChime();
+          wakeChimePlayedRef.current = true;
+        }
+        if (permissions.recordAudioGranted) {
+          startVoiceListeningRef.current();
+        } else {
+          const ack = pick(language, 'Listening.', 'हाँ, बोलो।');
+          setLastResponseText(ack);
+          speakResponse(ack, language, { continueHandsFree: false });
+        }
         return;
       }
 
@@ -312,7 +647,12 @@ export function App() {
     },
     [
       applyExecutionResult,
+      contactSelection,
+      handleAnswerIncomingCall,
+      handleConfirmCall,
+      handleRejectIncomingCall,
       networkState,
+      pendingCallRequest,
       permissions,
       settings.aiBackendUrl,
       settings.preferredLanguage,
@@ -323,8 +663,6 @@ export function App() {
   const startVoiceListening = useCallback(() => {
     wakeListenerRef.current?.stop(setIsWakeListeningActive);
     TextToSpeechManager.stop();
-    setContactSelection(null);
-    setPendingCallRequest(null);
     setLastActionUrl(undefined);
     setLastActionLabel(undefined);
     setStatus({ type: 'Listening', rmsDb: 0, partialText: '' });
@@ -347,14 +685,30 @@ export function App() {
         void handleCommandText(finalText);
       },
       onError: (message) => {
-        setStatus({ type: 'Error', message });
-        setLastResponseText(message);
+        if (handsFreeSessionRef.current) {
+          handsFreeSessionRef.current = false;
+          wakeChimePlayedRef.current = false;
+          setIsHandsFreeActive(false);
+          setStatus({ type: 'Idle' });
+        } else {
+          setStatus({ type: 'Error', message });
+          setLastResponseText(message);
+        }
       },
       onEnd: () => {
+        if (handsFreeSessionRef.current) {
+          handsFreeSessionRef.current = false;
+          wakeChimePlayedRef.current = false;
+          setIsHandsFreeActive(false);
+        }
         setStatus((cur) => (cur.type === 'Listening' ? { type: 'Idle' } : cur));
       },
     });
   }, [handleCommandText, settings.preferredLanguage]);
+
+  useEffect(() => {
+    startVoiceListeningRef.current = startVoiceListening;
+  }, [startVoiceListening]);
 
   // Continuous "Hey Naina" wake word listener (offline & online)
   useEffect(() => {
@@ -364,6 +718,7 @@ export function App() {
     const shouldRun =
       settings.wakeWordEnabled &&
       permissions.recordAudioGranted &&
+      !isHandsFreeActive &&
       status.type !== 'Listening' &&
       status.type !== 'Processing' &&
       status.type !== 'Speaking';
@@ -376,8 +731,43 @@ export function App() {
     wakeListener.start(
       settings.preferredLanguage,
       (trailingCommand) => {
-        if (trailingCommand.trim()) {
-          void handleCommandText(trailingCommand);
+        const cleanTrailing = trailingCommand.trim();
+        if (isNainaSleepingRef.current) {
+          if (cleanTrailing && CommandProcessor.isNainaOffCommand(cleanTrailing)) {
+            return;
+          }
+          isNainaSleepingRef.current = false;
+          setIsNainaSleeping(false);
+          handsFreeSessionRef.current = true;
+          setIsHandsFreeActive(true);
+          if (!wakeChimePlayedRef.current) {
+            playMicActivationChime();
+            wakeChimePlayedRef.current = true;
+          }
+          if (!cleanTrailing || CommandProcessor.isNainaOnCommand(cleanTrailing)) {
+            const msg = pick(settings.preferredLanguage, "I'm on.", 'ऑन हो गई।');
+            setLastResponseText(msg);
+            speakResponse(msg, settings.preferredLanguage, { continueHandsFree: true });
+          } else {
+            void handleCommandText(cleanTrailing);
+          }
+          return;
+        }
+
+        if (cleanTrailing && CommandProcessor.isNainaOffCommand(cleanTrailing)) {
+          void handleCommandText(cleanTrailing);
+          return;
+        }
+
+        handsFreeSessionRef.current = true;
+        setIsHandsFreeActive(true);
+        if (!wakeChimePlayedRef.current) {
+          playMicActivationChime();
+          wakeChimePlayedRef.current = true;
+        }
+
+        if (cleanTrailing) {
+          void handleCommandText(cleanTrailing);
         } else {
           window.setTimeout(() => {
             startVoiceListening();
@@ -392,15 +782,20 @@ export function App() {
     };
   }, [
     handleCommandText,
+    isHandsFreeActive,
     permissions.recordAudioGranted,
     settings.preferredLanguage,
     settings.wakeWordEnabled,
+    speakResponse,
     startVoiceListening,
     status.type,
   ]);
 
   const handleMicClick = () => {
     if (status.type === 'Listening') {
+      handsFreeSessionRef.current = false;
+      wakeChimePlayedRef.current = false;
+      setIsHandsFreeActive(false);
       speechControllerRef.current?.stop();
       return;
     }
@@ -412,10 +807,21 @@ export function App() {
       return;
     }
 
+    isNainaSleepingRef.current = false;
+    setIsNainaSleeping(false);
+    handsFreeSessionRef.current = true;
+    setIsHandsFreeActive(true);
+    if (!wakeChimePlayedRef.current) {
+      playMicActivationChime();
+      wakeChimePlayedRef.current = true;
+    }
     startVoiceListening();
   };
 
   const handleStopSpeaking = () => {
+    handsFreeSessionRef.current = false;
+    wakeChimePlayedRef.current = false;
+    setIsHandsFreeActive(false);
     speechControllerRef.current?.cancel();
     TextToSpeechManager.stop();
     setStatus({ type: 'Idle' });
@@ -439,6 +845,10 @@ export function App() {
         prompt.permission === 'READ_CONTACTS' ? granted : permissions.readContactsGranted,
       callPhoneGranted:
         prompt.permission === 'CALL_PHONE' ? granted : permissions.callPhoneGranted,
+      readPhoneStateGranted:
+        prompt.permission === 'READ_PHONE_STATE' ? granted : permissions.readPhoneStateGranted,
+      answerPhoneCallsGranted:
+        prompt.permission === 'ANSWER_PHONE_CALLS' ? granted : permissions.answerPhoneCallsGranted,
     };
     setPermissions(updated);
     PermissionRepository.save(updated);
@@ -464,6 +874,13 @@ export function App() {
       startVoiceListening();
     } else if (prompt.permission === 'CALL_PHONE') {
       setPendingCallRequest((cur) => (cur ? { ...cur, hasCallPermission: true } : cur));
+    } else if (prompt.permission === 'ANSWER_PHONE_CALLS') {
+      if (incomingCallRingingRef.current) {
+        incomingCallRingingRef.current = false;
+        setIncomingCallRinging(false);
+        const res = OfflineCommandRepository.answerIncomingCall(settings.preferredLanguage, true);
+        applyExecutionResult('Answer call', settings.preferredLanguage, res);
+      }
     } else if (prompt.permission === 'READ_CONTACTS') {
       const retry = lastPendingCallQueryRef.current;
       lastPendingCallQueryRef.current = null;
@@ -471,42 +888,6 @@ export function App() {
         void handleCommandText(retry);
       }
     }
-  };
-
-  const handleConfirmCall = (forceDialerFallback: boolean) => {
-    if (!pendingCallRequest) return;
-    const useDirectCall =
-      !forceDialerFallback && settings.preferDirectCall && permissions.callPhoneGranted;
-    const telUri = OfflineCommandRepository.buildTelUri(pendingCallRequest.phoneNumber);
-    const targetLabel =
-      pendingCallRequest.displayName ?? pendingCallRequest.phoneNumber;
-    const language = settings.preferredLanguage;
-
-    const spoken = useDirectCall
-      ? pick(language, `Calling ${targetLabel}.`, `${targetLabel} को कॉल कर रहा हूँ।`)
-      : pick(
-          language,
-          `Opening dialer for ${targetLabel}.`,
-          `${targetLabel} के लिए डायलर खोल रहा हूँ।`
-        );
-
-    appendHistory({
-      query: `Call ${targetLabel}`,
-      response: spoken,
-      isOffline: true,
-      isError: false,
-      actionUrl: telUri,
-      actionLabel: pick(language, `Dial ${pendingCallRequest.phoneNumber}`, `${pendingCallRequest.phoneNumber} डायल करें`),
-    });
-
-    setPendingCallRequest(null);
-    setLastResponseText(spoken);
-    setLastActionUrl(telUri);
-    setLastActionLabel(
-      pick(language, `Dial ${pendingCallRequest.phoneNumber}`, `${pendingCallRequest.phoneNumber} डायल करें`)
-    );
-    setStatus({ type: 'Idle' });
-    speakResponse(spoken, language);
   };
 
   const updateSettings = (updater: (prev: AssistantSettings) => AssistantSettings) => {
@@ -605,6 +986,10 @@ export function App() {
                 perm === 'READ_CONTACTS' ? granted : permissions.readContactsGranted,
               callPhoneGranted:
                 perm === 'CALL_PHONE' ? granted : permissions.callPhoneGranted,
+              readPhoneStateGranted:
+                perm === 'READ_PHONE_STATE' ? granted : permissions.readPhoneStateGranted,
+              answerPhoneCallsGranted:
+                perm === 'ANSWER_PHONE_CALLS' ? granted : permissions.answerPhoneCallsGranted,
             };
             setPermissions(next);
             PermissionRepository.save(next);
@@ -703,11 +1088,21 @@ export function App() {
           onDismissPermissionDialog={() => setActivePermissionPrompt(null)}
           onDismissCamera={() => setCameraOpen(false)}
           isWakeListeningActive={isWakeListeningActive}
+          isNainaSleeping={isNainaSleeping}
+          incomingCallRinging={incomingCallRinging}
+          onSimulateIncomingCall={handleSimulateIncomingCall}
+          onAnswerIncomingCall={handleAnswerIncomingCall}
+          onRejectIncomingCall={handleRejectIncomingCall}
           onToggleWakeWord={() => {
             if (!permissions.recordAudioGranted) {
               setActivePermissionPrompt(
                 buildPermissionPrompt('RECORD_AUDIO', settings.preferredLanguage)
               );
+              return;
+            }
+            if (isNainaSleepingRef.current) {
+              isNainaSleepingRef.current = false;
+              setIsNainaSleeping(false);
               return;
             }
             wakeListenerRef.current?.resetPermissionBlock();

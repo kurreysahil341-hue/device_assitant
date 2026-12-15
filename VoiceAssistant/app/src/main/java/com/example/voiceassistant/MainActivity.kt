@@ -25,6 +25,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.voiceassistant.data.speech.WakeWordCoordinator
+import com.example.voiceassistant.domain.intent.CommandProcessor
+import com.example.voiceassistant.domain.model.AssistantStatus
 import com.example.voiceassistant.domain.repository.NetworkRepository
 import com.example.voiceassistant.presentation.screens.MainScreen
 import com.example.voiceassistant.presentation.screens.SettingsScreen
@@ -102,14 +104,19 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(pendingWakeEvent) {
                 val event = pendingWakeEvent ?: return@LaunchedEffect
                 wakeWordCoordinator.consumeWakeEvent(event.id)
-                if (event.trailingCommand.isNotBlank()) {
-                    assistantViewModel.handleCommandText(event.trailingCommand)
-                } else {
-                    delay(180L)
-                    assistantViewModel.startListening(
-                        hasRecordAudioPermission = permissionViewModel.isGranted(Manifest.permission.RECORD_AUDIO)
-                    )
+                val hasMic = permissionViewModel.isGranted(Manifest.permission.RECORD_AUDIO)
+                val isOffCmd = event.trailingCommand.isNotBlank() &&
+                    CommandProcessor.isNainaOffCommand(event.trailingCommand)
+                if (!event.chimePlayed && !isOffCmd) {
+                    wakeWordCoordinator.playActivationChime()
                 }
+                if (event.trailingCommand.isBlank()) {
+                    delay(180L)
+                }
+                assistantViewModel.startHandsFreeFromWake(
+                    trailingCommand = event.trailingCommand,
+                    hasRecordAudioPermission = hasMic
+                )
             }
 
             LaunchedEffect(Unit) {
@@ -145,7 +152,12 @@ class MainActivity : ComponentActivity() {
                             permissionState = permissionState,
                             onMicClick = {
                                 val hasMic = permissionViewModel.isGranted(Manifest.permission.RECORD_AUDIO)
-                                assistantViewModel.startListening(hasRecordAudioPermission = hasMic)
+                                if (hasMic && uiState.status !is AssistantStatus.Listening) {
+                                    wakeWordCoordinator.playActivationChime()
+                                    assistantViewModel.startHandsFreeFromWake("", true)
+                                } else {
+                                    assistantViewModel.startListening(hasRecordAudioPermission = hasMic)
+                                }
                             },
                             onStopClick = { assistantViewModel.stopListeningOrSpeaking() },
                             onToggleLanguage = { assistantViewModel.toggleLanguage() },
@@ -188,7 +200,9 @@ class MainActivity : ComponentActivity() {
                                 } else {
                                     assistantViewModel.toggleWakeWord()
                                 }
-                            }
+                            },
+                            onAnswerIncomingCall = { assistantViewModel.answerIncomingCall() },
+                            onRejectIncomingCall = { assistantViewModel.rejectIncomingCall() }
                         )
                     }
 
@@ -236,6 +250,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        wakeWordCoordinator.setAppInForeground(true)
+    }
+
     override fun onResume() {
         super.onResume()
         permissionViewModel.refreshPermissions()
@@ -245,6 +264,11 @@ class MainActivity : ComponentActivity() {
             wakeEnabled = assistantViewModel.uiState.value.settings.wakeWordEnabled,
             hasMicPermission = permissionViewModel.isGranted(Manifest.permission.RECORD_AUDIO)
         )
+    }
+
+    override fun onStop() {
+        wakeWordCoordinator.setAppInForeground(false)
+        super.onStop()
     }
 
     private fun syncWakeWordService(wakeEnabled: Boolean, hasMicPermission: Boolean) {

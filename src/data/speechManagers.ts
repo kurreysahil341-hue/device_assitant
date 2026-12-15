@@ -84,6 +84,40 @@ export const TextToSpeechManager = {
   },
 };
 
+export function playMicActivationChime(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const playTone = (freq: number, startOffset: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + startOffset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + duration + 0.01);
+    };
+
+    playTone(587.33, 0, 0.09);
+    playTone(880, 0.08, 0.13);
+    window.setTimeout(() => {
+      void ctx.close().catch(() => undefined);
+    }, 350);
+  } catch {
+    // ignore audio errors
+  }
+}
+
 export interface SpeechCallbacks {
   onReady: () => void;
   onRms: (rmsDb: number) => void;
@@ -294,6 +328,7 @@ export class WebSpeechController {
 export class WebWakeWordListener {
   private recognition: SpeechRecognitionLike | null = null;
   private restartTimer: number | null = null;
+  private partialWakeTimer: number | null = null;
   private active = false;
   private permissionBlocked = false;
 
@@ -333,14 +368,26 @@ export class WebWakeWordListener {
       recognition.onresult = (event) => {
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const res = event.results[i];
-          if (!res.isFinal) continue;
           const transcript = (res[0]?.transcript ?? '').trim();
+          if (!transcript) continue;
+
           const match = WakeWordDetector.detect(transcript);
-          if (match.matched) {
+          if (!match.matched) continue;
+
+          if (res.isFinal) {
+            this.clearPartialTimer();
             this.stop(onRunningChange);
             onWakeDetected(match.trailingCommand);
             return;
           }
+
+          // Interim match: wait briefly in case the user is finishing an inline command
+          this.clearPartialTimer();
+          this.partialWakeTimer = window.setTimeout(() => {
+            if (!this.active) return;
+            this.stop(onRunningChange);
+            onWakeDetected(match.trailingCommand);
+          }, 650);
         }
       };
 
@@ -380,6 +427,7 @@ export class WebWakeWordListener {
   stop(onRunningChange?: (running: boolean) => void): void {
     this.active = false;
     this.clearTimer();
+    this.clearPartialTimer();
     if (this.recognition) {
       try {
         this.recognition.abort();
@@ -395,6 +443,13 @@ export class WebWakeWordListener {
     if (this.restartTimer !== null) {
       window.clearTimeout(this.restartTimer);
       this.restartTimer = null;
+    }
+  }
+
+  private clearPartialTimer(): void {
+    if (this.partialWakeTimer !== null) {
+      window.clearTimeout(this.partialWakeTimer);
+      this.partialWakeTimer = null;
     }
   }
 }

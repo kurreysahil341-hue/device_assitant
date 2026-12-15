@@ -50,11 +50,7 @@ export async function executeCommand(params: {
             phoneNumber: normalized,
             hasCallPermission: permissions.callPhoneGranted,
           },
-          promptMessage: pick(
-            language,
-            `Ready to call ${normalized}. Please confirm.`,
-            `${normalized} पर कॉल करने के लिए तैयार हूँ। कृपया पुष्टि करें।`
-          ),
+          promptMessage: pick(language, `Call ${normalized}?`, `${normalized} को कॉल करूँ?`),
         };
         break;
       }
@@ -63,11 +59,7 @@ export async function executeCommand(params: {
       if (!query) {
         result = {
           type: 'Failure',
-          message: pick(
-            language,
-            'Please say the contact name or phone number you want to call.',
-            'कृपया बताएं कि आप किसे या किस नंबर पर कॉल करना चाहते हैं।'
-          ),
+          message: pick(language, 'Say a contact or number.', 'नाम या नंबर बोलें।'),
           isOffline: true,
         };
         break;
@@ -76,11 +68,7 @@ export async function executeCommand(params: {
       if (!/[a-zA-Z\u0900-\u097F]/.test(query) && /\d/.test(query)) {
         result = {
           type: 'Failure',
-          message: pick(
-            language,
-            `The phone number ${query} is incomplete or invalid.`,
-            `फ़ोन नंबर ${query} अधूरा या अमान्य है।`
-          ),
+          message: pick(language, 'Invalid phone number.', 'नंबर गलत है।'),
           isOffline: true,
         };
         break;
@@ -96,8 +84,8 @@ export async function executeCommand(params: {
           permission: 'READ_CONTACTS',
           reason: pick(
             language,
-            `Contacts permission is needed to find ${query} on your device.`,
-            `आपके डिवाइस में ${query} को खोजने के लिए कॉन्टैक्ट्स की अनुमति आवश्यक है।`
+            `Allow contacts access for ${query}.`,
+            `${query} खोजने के लिए कॉन्टैक्ट अनुमति दें।`
           ),
         };
         break;
@@ -107,11 +95,7 @@ export async function executeCommand(params: {
       if (matches.length === 0) {
         result = {
           type: 'Failure',
-          message: pick(
-            language,
-            `No contact found matching ${query}.`,
-            `${query} नाम का कोई कॉन्टैक्ट नहीं मिला।`
-          ),
+          message: pick(language, `${query} not found.`, `${query} नहीं मिला।`),
           isOffline: true,
         };
       } else if (matches.length > 1 || matches[0].phoneNumbers.length > 1) {
@@ -119,11 +103,7 @@ export async function executeCommand(params: {
           type: 'NeedsContactSelection',
           query,
           matches,
-          promptMessage: pick(
-            language,
-            `I found multiple matching contacts or numbers for ${query}. Please select one.`,
-            `${query} के लिए एक से अधिक कॉन्टैक्ट या नंबर मिले हैं। कृपया एक चुनें।`
-          ),
+          promptMessage: pick(language, `Which ${query}?`, `कौन सा ${query}?`),
         };
       } else {
         const contact = matches[0];
@@ -131,11 +111,7 @@ export async function executeCommand(params: {
         if (!PhoneNumberValidator.isValid(number)) {
           result = {
             type: 'Failure',
-            message: pick(
-              language,
-              `${contact.displayName} does not have a valid phone number.`,
-              `${contact.displayName} का फ़ोन नंबर मान्य नहीं है।`
-            ),
+            message: pick(language, 'Invalid number.', 'नंबर गलत है।'),
             isOffline: true,
           };
         } else {
@@ -148,14 +124,28 @@ export async function executeCommand(params: {
             },
             promptMessage: pick(
               language,
-              `Call ${contact.displayName} at ${number}?`,
-              `क्या ${contact.displayName} को ${number} पर कॉल करें?`
+              `Call ${contact.displayName}?`,
+              `${contact.displayName} को कॉल करूँ?`
             ),
           };
         }
       }
       break;
     }
+
+    case 'AnswerCall':
+      result = OfflineCommandRepository.answerIncomingCall(
+        language,
+        permissions.answerPhoneCallsGranted
+      );
+      break;
+
+    case 'RejectCall':
+      result = OfflineCommandRepository.rejectIncomingCall(
+        language,
+        permissions.answerPhoneCallsGranted
+      );
+      break;
 
     case 'OpenApp':
       result = OfflineCommandRepository.launchSystemApp(
@@ -186,11 +176,7 @@ export async function executeCommand(params: {
       if (!networkState.hasInternet) {
         result = {
           type: 'OfflineUnsupported',
-          message: pick(
-            language,
-            'You are offline. Web search and opening links require an internet connection.',
-            'अभी इंटरनेट बंद है। वेब सर्च और लिंक खोलने के लिए इंटरनेट कनेक्शन आवश्यक है।'
-          ),
+          message: pick(language, 'Offline. Needs internet.', 'इंटरनेट बंद है।'),
         };
       } else {
         result = OfflineCommandRepository.executeWebIntent(intent, language);
@@ -201,11 +187,7 @@ export async function executeCommand(params: {
       if (!networkState.hasInternet) {
         result = {
           type: 'OfflineUnsupported',
-          message: pick(
-            language,
-            'You are offline, so online AI assistance is unavailable. You can still call contacts, open apps, or check settings.',
-            'अभी इंटरनेट उपलब्ध नहीं है, इसलिए ऑनलाइन AI सहायता बंद है। आप अभी भी कॉल, कॉन्टैक्ट्स और ऐप खोलने जैसे ऑफ़लाइन काम कर सकते हैं।'
-          ),
+          message: pick(language, 'Offline. Local commands work.', 'इंटरनेट नहीं है। ऑफ़लाइन काम चलेंगे।'),
         };
       } else {
         const aiResult = await OnlineAIRepository.askAssistant(
@@ -222,11 +204,7 @@ export async function executeCommand(params: {
     case 'Unknown':
       result = {
         type: 'Failure',
-        message: pick(
-          language,
-          'I did not catch a command. Please try speaking again.',
-          'मुझे कोई कमांड समझ नहीं आया। कृपया दोबारा बोलें।'
-        ),
+        message: pick(language, "Didn't catch that.", 'समझ नहीं आया।'),
         isOffline: true,
       };
       break;

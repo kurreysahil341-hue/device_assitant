@@ -16,6 +16,14 @@ sealed interface CommandIntent {
         override val requiresInternet: Boolean = false
     }
 
+    data object AnswerCall : CommandIntent {
+        override val requiresInternet: Boolean = false
+    }
+
+    data object RejectCall : CommandIntent {
+        override val requiresInternet: Boolean = false
+    }
+
     data class OpenApp(
         val appName: String,
         val target: SystemAppTarget? = null

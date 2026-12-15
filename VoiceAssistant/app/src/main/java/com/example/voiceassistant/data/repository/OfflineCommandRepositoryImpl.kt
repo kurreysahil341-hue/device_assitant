@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.telecom.TelecomManager
 import androidx.core.content.ContextCompat
 import com.example.voiceassistant.domain.model.AssistantLanguage
 import com.example.voiceassistant.domain.model.CommandExecutionResult
@@ -38,14 +40,14 @@ class OfflineCommandRepositoryImpl @Inject constructor(
             ?: return CommandExecutionResult.Failure(
                 message = pick(
                     language,
-                    "$label is not installed or cannot be opened on this device.",
-                    "$label इस डिवाइस पर इंस्टॉल नहीं है या खोला नहीं जा सकता।"
+                    "$label not found.",
+                    "$label नहीं मिला।"
                 ),
                 isOffline = true
             )
 
         return CommandExecutionResult.SpokenResponse(
-            message = pick(language, "Opening $label.", "$label खोल रहा हूँ।"),
+            message = pick(language, "Opening $label.", "$label खुल रहा है।"),
             isOffline = true,
             launchIntent = intent
         )
@@ -56,14 +58,14 @@ class OfflineCommandRepositoryImpl @Inject constructor(
             ?: return CommandExecutionResult.Failure(
                 message = pick(
                     language,
-                    "Camera app is not available on this device.",
-                    "इस डिवाइस पर कैमरा ऐप उपलब्ध नहीं है।"
+                    "Camera unavailable.",
+                    "कैमरा उपलब्ध नहीं है।"
                 ),
                 isOffline = true
             )
 
         return CommandExecutionResult.SpokenResponse(
-            message = pick(language, "Opening camera.", "कैमरा खोल रहा हूँ।"),
+            message = pick(language, "Opening camera.", "कैमरा खुल रहा है।"),
             isOffline = true,
             launchIntent = intent
         )
@@ -74,14 +76,14 @@ class OfflineCommandRepositoryImpl @Inject constructor(
             ?: return CommandExecutionResult.Failure(
                 message = pick(
                     language,
-                    "Unable to open device settings.",
-                    "डिवाइस की सेटिंग्स खोलने में असमर्थ।"
+                    "Settings unavailable.",
+                    "सेटिंग्स नहीं खुल सकीं।"
                 ),
                 isOffline = true
             )
 
         return CommandExecutionResult.SpokenResponse(
-            message = pick(language, "Opening settings.", "सेटिंग्स खोल रहा हूँ।"),
+            message = pick(language, "Opening settings.", "सेटिंग्स खुल रही हैं।"),
             isOffline = true,
             launchIntent = intent
         )
@@ -92,14 +94,14 @@ class OfflineCommandRepositoryImpl @Inject constructor(
             ?: return CommandExecutionResult.Failure(
                 message = pick(
                     language,
-                    "No file manager app found on this device.",
-                    "इस डिवाइस पर कोई फाइल मैनेजर ऐप नहीं मिला।"
+                    "File manager not found.",
+                    "फाइल मैनेजर नहीं मिला।"
                 ),
                 isOffline = true
             )
 
         return CommandExecutionResult.SpokenResponse(
-            message = pick(language, "Opening files.", "फाइल्स खोल रहा हूँ।"),
+            message = pick(language, "Opening files.", "फाइल्स खुल रही हैं।"),
             isOffline = true,
             launchIntent = intent
         )
@@ -152,8 +154,8 @@ class OfflineCommandRepositoryImpl @Inject constructor(
                     CommandExecutionResult.Failure(
                         message = pick(
                             language,
-                            "No browser or search app is available to handle this request.",
-                            "इस सर्च को खोलने के लिए कोई ब्राउज़र या सर्च ऐप उपलब्ध नहीं है।"
+                            "No browser available.",
+                            "कोई ब्राउज़र उपलब्ध नहीं है।"
                         ),
                         isOffline = false
                     )
@@ -161,18 +163,18 @@ class OfflineCommandRepositoryImpl @Inject constructor(
                     val responseText = when (intent.engine) {
                         WebSearchEngine.GOOGLE -> pick(
                             language,
-                            "Searching Google for ${intent.query}.",
-                            "गूगल पर ${intent.query} खोज रहा हूँ।"
+                            "Searching ${intent.query}.",
+                            "${intent.query} खोज रही हूँ।"
                         )
                         WebSearchEngine.YOUTUBE -> pick(
                             language,
-                            "Searching YouTube for ${intent.query}.",
-                            "यूट्यूब पर ${intent.query} खोज रहा हूँ।"
+                            "YouTube: ${intent.query}.",
+                            "यूट्यूब: ${intent.query}।"
                         )
                         WebSearchEngine.MAPS -> pick(
                             language,
-                            "Searching Google Maps for ${intent.query}.",
-                            "गूगल मैप्स पर ${intent.query} खोज रहा हूँ।"
+                            "Maps: ${intent.query}.",
+                            "मैप्स: ${intent.query}।"
                         )
                     }
                     CommandExecutionResult.SpokenResponse(
@@ -188,8 +190,8 @@ class OfflineCommandRepositoryImpl @Inject constructor(
                     ?: return CommandExecutionResult.Failure(
                         message = pick(
                             language,
-                            "The requested URL is invalid or unsafe.",
-                            "अनुरोधित URL अमान्य या असुरक्षित है।"
+                            "Invalid URL.",
+                            "अमान्य URL।"
                         ),
                         isOffline = false
                     )
@@ -200,8 +202,8 @@ class OfflineCommandRepositoryImpl @Inject constructor(
                     CommandExecutionResult.Failure(
                         message = pick(
                             language,
-                            "No browser found to open $safeUrl.",
-                            "$safeUrl खोलने के लिए कोई ब्राउज़र नहीं मिला।"
+                            "No browser found.",
+                            "कोई ब्राउज़र नहीं मिला।"
                         ),
                         isOffline = false
                     )
@@ -209,8 +211,8 @@ class OfflineCommandRepositoryImpl @Inject constructor(
                     CommandExecutionResult.SpokenResponse(
                         message = pick(
                             language,
-                            "Opening $safeUrl.",
-                            "$safeUrl खोल रहा हूँ।"
+                            "Opening link.",
+                            "लिंक खुल रहा है।"
                         ),
                         isOffline = false,
                         launchIntent = viewIntent
@@ -219,7 +221,7 @@ class OfflineCommandRepositoryImpl @Inject constructor(
             }
 
             else -> CommandExecutionResult.Failure(
-                message = pick(language, "Unsupported web command.", "असमर्थित वेब कमांड।"),
+                message = pick(language, "Unsupported command.", "कमांड सपोर्टेड नहीं है।"),
                 isOffline = false
             )
         }
@@ -262,6 +264,106 @@ class OfflineCommandRepositoryImpl @Inject constructor(
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             }
+        }
+    }
+
+    override fun answerIncomingCall(language: AssistantLanguage): CommandExecutionResult {
+        if (ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ANSWER_PHONE_CALLS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return CommandExecutionResult.NeedsPermission(
+                permission = Manifest.permission.ANSWER_PHONE_CALLS,
+                reason = pick(
+                    language,
+                    "Allow answer phone calls access to pick up calls by voice.",
+                    "आवाज़ से कॉल उठाने के लिए कॉल उत्तर देने की अनुमति दें।"
+                )
+            )
+        }
+        val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            ?: return CommandExecutionResult.Failure(
+                message = pick(language, "Call service unavailable.", "कॉल सेवा उपलब्ध नहीं है।"),
+                isOffline = true
+            )
+        return try {
+            telecomManager.acceptRingingCall()
+            CommandExecutionResult.SpokenResponse(
+                message = pick(language, "Picking up.", "कॉल उठा रही हूँ।"),
+                isOffline = true
+            )
+        } catch (_: SecurityException) {
+            CommandExecutionResult.NeedsPermission(
+                permission = Manifest.permission.ANSWER_PHONE_CALLS,
+                reason = pick(
+                    language,
+                    "Allow answer phone calls access to pick up calls by voice.",
+                    "आवाज़ से कॉल उठाने के लिए कॉल उत्तर देने की अनुमति दें।"
+                )
+            )
+        } catch (_: Exception) {
+            CommandExecutionResult.Failure(
+                message = pick(language, "Couldn't pick up call.", "कॉल नहीं उठ सकी।"),
+                isOffline = true
+            )
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun rejectIncomingCall(language: AssistantLanguage): CommandExecutionResult {
+        if (ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ANSWER_PHONE_CALLS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return CommandExecutionResult.NeedsPermission(
+                permission = Manifest.permission.ANSWER_PHONE_CALLS,
+                reason = pick(
+                    language,
+                    "Allow answer phone calls access to reject calls by voice.",
+                    "आवाज़ से कॉल काटने के लिए कॉल अनुमति दें।"
+                )
+            )
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return CommandExecutionResult.Failure(
+                message = pick(language, "Reject requires Android 9+.", "कॉल काटना Android 9+ पर चलता है।"),
+                isOffline = true
+            )
+        }
+        val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            ?: return CommandExecutionResult.Failure(
+                message = pick(language, "Call service unavailable.", "कॉल सेवा उपलब्ध नहीं है।"),
+                isOffline = true
+            )
+        return try {
+            val ended = telecomManager.endCall()
+            if (ended) {
+                CommandExecutionResult.SpokenResponse(
+                    message = pick(language, "Call rejected.", "कॉल काट दी।"),
+                    isOffline = true
+                )
+            } else {
+                CommandExecutionResult.Failure(
+                    message = pick(language, "No active call.", "कोई कॉल नहीं है।"),
+                    isOffline = true
+                )
+            }
+        } catch (_: SecurityException) {
+            CommandExecutionResult.NeedsPermission(
+                permission = Manifest.permission.ANSWER_PHONE_CALLS,
+                reason = pick(
+                    language,
+                    "Allow answer phone calls access to reject calls by voice.",
+                    "आवाज़ से कॉल काटने के लिए कॉल अनुमति दें।"
+                )
+            )
+        } catch (_: Exception) {
+            CommandExecutionResult.Failure(
+                message = pick(language, "Couldn't reject call.", "कॉल नहीं कट सकी।"),
+                isOffline = true
+            )
         }
     }
 }

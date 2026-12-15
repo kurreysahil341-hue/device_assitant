@@ -5,6 +5,8 @@ import {
   Ear,
   ExternalLink,
   Languages,
+  Phone,
+  PhoneOff,
   Send,
   Settings,
   Trash2,
@@ -66,6 +68,11 @@ interface MainScreenProps {
   onDismissPermissionDialog: () => void;
   onDismissCamera: () => void;
   isWakeListeningActive: boolean;
+  isNainaSleeping?: boolean;
+  incomingCallRinging?: boolean;
+  onSimulateIncomingCall?: () => void;
+  onAnswerIncomingCall?: () => void;
+  onRejectIncomingCall?: () => void;
   onToggleWakeWord: () => void;
 }
 
@@ -102,6 +109,11 @@ export function MainScreen({
   onDismissPermissionDialog,
   onDismissCamera,
   isWakeListeningActive,
+  isNainaSleeping = false,
+  incomingCallRinging = false,
+  onSimulateIncomingCall,
+  onAnswerIncomingCall,
+  onRejectIncomingCall,
   onToggleWakeWord,
 }: MainScreenProps) {
   const [commandInput, setCommandInput] = useState('');
@@ -230,6 +242,57 @@ export function MainScreen({
           </div>
         )}
 
+        {/* Incoming Call Banner */}
+        {incomingCallRinging && (
+          <div
+            className="mb-3 rounded-[20px] p-4 shadow-sm"
+            style={{
+              backgroundColor: 'var(--md-primary-container)',
+              color: 'var(--md-on-primary-container)',
+            }}
+          >
+            <div className="text-sm font-bold">
+              {pick(
+                language,
+                'Incoming Call • Naina Active',
+                'कॉल आ रही है • नैना सक्रिय'
+              )}
+            </div>
+            <p className="mt-1 text-xs opacity-90">
+              {pick(
+                language,
+                'Say "Pick up" or "Reject"',
+                '"उठाओ" या "काट दो" बोलें'
+              )}
+            </p>
+            <div className="mt-3 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onAnswerIncomingCall}
+                className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--md-primary)',
+                  color: 'var(--md-on-primary)',
+                }}
+              >
+                <Phone className="h-3.5 w-3.5" />
+                <span>{pick(language, 'Pick Up', 'उठाएं')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRejectIncomingCall}
+                className="inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-semibold cursor-pointer"
+                style={{
+                  borderColor: 'currentColor',
+                }}
+              >
+                <PhoneOff className="h-3.5 w-3.5" />
+                <span>{pick(language, 'Reject', 'काटें')}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Voice Stage Card */}
         <section
           className="w-full rounded-[28px] px-5 py-5 shadow-sm backdrop-blur-sm"
@@ -250,11 +313,15 @@ export function MainScreen({
               className="mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-opacity hover:opacity-85 cursor-pointer"
               style={{
                 backgroundColor:
-                  settings.wakeWordEnabled && permissions.recordAudioGranted
+                  settings.wakeWordEnabled &&
+                  permissions.recordAudioGranted &&
+                  !isNainaSleeping
                     ? 'var(--md-secondary-container)'
                     : 'var(--md-surface-variant)',
                 color:
-                  settings.wakeWordEnabled && permissions.recordAudioGranted
+                  settings.wakeWordEnabled &&
+                  permissions.recordAudioGranted &&
+                  !isNainaSleeping
                     ? 'var(--md-on-secondary-container)'
                     : 'var(--md-on-surface-variant)',
               }}
@@ -265,9 +332,11 @@ export function MainScreen({
                   ? pick(language, '"Hey Naina" Off', '"Hey Naina" बंद')
                   : !permissions.recordAudioGranted
                     ? pick(language, 'Tap to enable "Hey Naina"', '"Hey Naina" चालू करने के लिए दबाएं')
-                    : isWakeListeningActive
-                      ? pick(language, '"Hey Naina" Background Active', '"Hey Naina" सक्रिय')
-                      : pick(language, '"Hey Naina" Standby', '"Hey Naina" तैयार')}
+                    : isNainaSleeping
+                      ? pick(language, 'Paused • Say "Hey Naina on"', 'बंद • "Hey Naina on" बोलें')
+                      : isWakeListeningActive
+                        ? pick(language, '"Hey Naina" Active', '"Hey Naina" सक्रिय')
+                        : pick(language, '"Hey Naina" Standby', '"Hey Naina" तैयार')}
               </span>
             </button>
 
@@ -339,6 +408,21 @@ export function MainScreen({
 
         {/* Quick Voice Command Suggestions */}
         <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+          {onSimulateIncomingCall && (
+            <button
+              type="button"
+              onClick={onSimulateIncomingCall}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors hover:opacity-85 cursor-pointer"
+              style={{
+                borderColor: 'var(--md-primary)',
+                backgroundColor: 'var(--md-primary-container)',
+                color: 'var(--md-on-primary-container)',
+              }}
+            >
+              <Phone className="h-3.5 w-3.5" />
+              <span>{pick(language, 'Simulate Call', 'कॉल टेस्ट')}</span>
+            </button>
+          )}
           {quickSuggestions.map((sample) => (
             <button
               key={sample}

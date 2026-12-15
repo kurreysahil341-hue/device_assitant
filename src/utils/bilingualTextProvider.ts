@@ -6,36 +6,20 @@ export function pick(language: AssistantLanguage, english: string, hindi: string
 
 export function networkStatusMessage(language: AssistantLanguage, state: NetworkState): string {
   if (state.hasInternet && state.isWifi) {
-    return pick(
-      language,
-      'Internet is connected via Wi-Fi.',
-      'इंटरनेट वाई-फाई से जुड़ा हुआ है।'
-    );
+    return pick(language, 'Online, Wi-Fi.', 'ऑनलाइन, वाई-फाई।');
   }
   if (state.hasInternet && state.isMobileData) {
-    return pick(
-      language,
-      'Internet is connected via mobile data.',
-      'इंटरनेट मोबाइल डेटा से जुड़ा हुआ है।'
-    );
+    return pick(language, 'Online, mobile data.', 'ऑनलाइन, मोबाइल डेटा।');
   }
   if (state.hasInternet) {
-    return pick(
-      language,
-      'Internet is connected.',
-      'इंटरनेट जुड़ा हुआ है।'
-    );
+    return pick(language, 'Online.', 'ऑनलाइन।');
   }
   if (state.isConnected && !state.hasInternet) {
-    return pick(
-      language,
-      'Network is connected, but internet access is currently unavailable.',
-      'नेटवर्क जुड़ा है, लेकिन अभी इंटरनेट उपलब्ध नहीं है।'
-    );
+    return pick(language, 'Connected, no internet.', 'नेटवर्क है, इंटरनेट नहीं।');
   }
   return pick(
     language,
-    'You are currently offline. Local commands like calling, contacts, and opening apps still work.',
-    'अभी इंटरनेट बंद है। कॉलिंग, कॉन्टैक्ट्स और ऐप खोलने जैसे ऑफ़लाइन काम अभी भी चलेंगे।'
+    'Offline. Calls & apps work.',
+    'ऑफ़लाइन। कॉल और ऐप्स चलेंगे।'
   );
 }

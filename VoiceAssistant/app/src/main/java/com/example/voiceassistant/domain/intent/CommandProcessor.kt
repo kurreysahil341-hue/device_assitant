@@ -2,6 +2,7 @@ package com.example.voiceassistant.domain.intent
 
 import com.example.voiceassistant.domain.model.AssistantLanguage
 import com.example.voiceassistant.domain.model.CommandIntent
+import com.example.voiceassistant.domain.model.ContactMatch
 import com.example.voiceassistant.domain.model.SystemAppTarget
 import com.example.voiceassistant.domain.model.VoiceCommand
 import com.example.voiceassistant.domain.model.WebSearchEngine
@@ -57,20 +58,48 @@ class CommandProcessor @Inject constructor() {
             return CommandIntent.CheckNetworkStatus
         }
 
-        // 2. Calling commands (English + Hindi + Hinglish)
+        // 2. Incoming call pickup / reject voice commands
+        parseAnswerCallIntent(lower)?.let { return it }
+        parseRejectCallIntent(lower)?.let { return it }
+
+        // 3. Calling commands (English + Hindi + Hinglish)
         parseCallIntent(text, lower)?.let { return it }
 
-        // 3. Web search intents (Google, YouTube, Maps)
+        // 4. Web search intents (Google, YouTube, Maps)
         parseWebSearchIntent(text, lower)?.let { return it }
 
-        // 4. Direct URL / website opening
+        // 5. Direct URL / website opening
         parseOpenUrlIntent(text, lower)?.let { return it }
 
-        // 5. Camera / Settings / Files shortcuts & general app launch
+        // 6. Camera / Settings / Files shortcuts & general app launch
         parseOpenAppIntent(text, lower)?.let { return it }
 
-        // 6. General question or conversational query -> Online AI
+        // 7. General question or conversational query -> Online AI
         return CommandIntent.AskAI(text)
+    }
+
+    private fun parseAnswerCallIntent(lower: String): CommandIntent.AnswerCall? {
+        val clean = lower.trimEnd('.', ',', '!', '?', '।').trim()
+        val triggers = setOf(
+            "pickup", "pick up", "pick up call", "pick up the call",
+            "answer", "answer call", "answer the call",
+            "receive", "receive call", "take call", "accept", "accept call",
+            "uthao", "call uthao", "phone uthao", "receive karo", "call receive karo",
+            "उठाओ", "कॉल उठाओ", "फ़ोन उठाओ", "फोन उठाओ", "रिसीव करो", "कॉल रिसीव करो",
+            "कॉल उठा लो", "फ़ोन उठा लो", "फोन उठा लो"
+        )
+        return if (clean in triggers) CommandIntent.AnswerCall else null
+    }
+
+    private fun parseRejectCallIntent(lower: String): CommandIntent.RejectCall? {
+        val clean = lower.trimEnd('.', ',', '!', '?', '।').trim()
+        val triggers = setOf(
+            "reject", "reject call", "decline", "decline call",
+            "cut call", "cut the call", "hang up", "hangup",
+            "kaat do", "call kaat do", "phone kaat do",
+            "काटो", "कॉल काटो", "कॉल काट दो", "फोन काट दो", "फ़ोन काट दो"
+        )
+        return if (clean in triggers) CommandIntent.RejectCall else null
     }
 
     private fun isNetworkStatusQuery(lower: String): Boolean {
@@ -266,6 +295,166 @@ class CommandProcessor @Inject constructor() {
             SystemAppTarget.SETTINGS -> CommandIntent.OpenSettings
             SystemAppTarget.FILES -> CommandIntent.OpenFiles
             else -> CommandIntent.OpenApp(appName = cleaned, target = target)
+        }
+    }
+
+    companion object {
+        fun parseVoiceConfirmation(rawText: String): Boolean? {
+            val clean = InputSanitizer.sanitizeCommandText(rawText).lowercase()
+            if (clean.isBlank()) return null
+
+            val noWords = listOf(
+                "no", "nope", "nah", "cancel", "stop", "dont", "don't",
+                "never mind", "nahi", "na", "mat", "mat karo",
+                "ना", "नहीं", "रद्द", "रद्द करो", "मत करो"
+            )
+            if (noWords.any { clean == it || clean.contains(it) }) return false
+
+            val yesWords = listOf(
+                "yes", "yeah", "yep", "ok", "okay", "sure", "confirm",
+                "call", "call now", "do it", "go ahead",
+                "haan", "ha", "han", "ji", "karo", "call karo",
+                "हाँ", "हां", "जी", "ठीक है", "कॉल करो", "कर दो"
+            )
+            if (yesWords.any { clean == it || clean.contains(it) }) return true
+
+            return null
+        }
+
+        fun parseContactSelectionChoice(
+            rawText: String,
+            matches: List<ContactMatch>
+        ): ContactMatch? {
+            val clean = InputSanitizer.sanitizeCommandText(rawText).lowercase()
+            if (clean.isBlank() || matches.isEmpty()) return null
+
+            val ordinalMatchers = listOf(
+                0 to listOf("1", "one", "first", "1st", "पहला", "एक", "pehla"),
+                1 to listOf("2", "two", "second", "2nd", "दूसरा", "दो", "doosra", "dusra"),
+                2 to listOf("3", "three", "third", "3rd", "तीसरा", "तीन", "teesra"),
+                3 to listOf("4", "four", "fourth", "4th", "चौथा", "चार", "chautha")
+            )
+            val words = clean.split(Regex("\\s+"))
+            for ((index, tokens) in ordinalMatchers) {
+                if (index < matches.size && tokens.any { clean == it || it in words }) {
+                    return matches[index]
+                }
+            }
+
+            return matches.firstOrNull { clean.contains(it.displayName.lowercase()) }
+        }
+
+        fun isNainaOffCommand(rawText: String): Boolean {
+            val sanitized = InputSanitizer.sanitizeCommandText(rawText)
+            val wakeMatch = WakeWordDetector.detect(sanitized)
+            val effective = (if (wakeMatch.matched) wakeMatch.trailingCommand else sanitized)
+                .lowercase()
+                .trimEnd('.', ',', '!', '?', '।')
+                .trim()
+            if (effective.isBlank()) return false
+            val offTriggers = setOf(
+                "off", "turn off", "go off", "go to sleep", "sleep", "sleep mode",
+                "deactivate", "pause", "mute", "standby", "stand by", "shut down", "stop listening",
+                "band ho ja", "band ho jao", "band ho", "band kar", "band karo", "band kar do",
+                "off ho ja", "off ho jao", "off karo", "so ja", "so jao", "chup ho ja", "chup raho",
+                "बंद हो जा", "बंद हो जाओ", "बंद हो", "बंद करो", "बंद कर दो",
+                "ऑफ हो जा", "ऑफ हो जाओ", "सो जा", "सो जाओ", "चुप हो जा"
+            )
+            return effective in offTriggers
+        }
+
+        fun isNainaOnCommand(rawText: String): Boolean {
+            val sanitized = InputSanitizer.sanitizeCommandText(rawText)
+            val wakeMatch = WakeWordDetector.detect(sanitized)
+            val effective = (if (wakeMatch.matched) wakeMatch.trailingCommand else sanitized)
+                .lowercase()
+                .trimEnd('.', ',', '!', '?', '।')
+                .trim()
+            if (effective.isBlank()) return false
+            val onTriggers = setOf(
+                "on", "turn on", "on ho", "on ho ja", "on ho jao", "on karo",
+                "chalu ho", "chalu ho ja", "chalu ho jao", "chalu karo",
+                "shuru ho ja", "shuru karo", "activate", "activate ho ja", "wake up",
+                "uth ja", "utho", "jago", "jag jao", "start", "resume", "unmute", "wapas aao",
+                "ऑन हो जा", "ऑन हो जाओ", "ऑन हो", "ऑन करो",
+                "चालू हो जा", "चालू हो जाओ", "चालू करो", "शुरू हो जा", "शुरू करो",
+                "उठ जा", "जागो", "एक्टिवेट हो जा", "एक्टिवेट"
+            )
+            return effective in onTriggers
+        }
+
+        fun parseInterruptCommand(rawText: String): Pair<Boolean, String> {
+            val sanitized = InputSanitizer.sanitizeCommandText(rawText)
+            val wakeMatch = WakeWordDetector.detect(sanitized)
+            val effective = (
+                if (wakeMatch.matched && wakeMatch.trailingCommand.isNotBlank()) {
+                    wakeMatch.trailingCommand
+                } else {
+                    sanitized
+                }
+            ).trim('.', ',', '!', '?', '।', ' ')
+            if (effective.isBlank()) return false to ""
+
+            val interruptPrefixes = listOf(
+                "nahi nahi", "nahi-nahi", "no no", "nope nope", "are nahi", "ruko nahi",
+                "nahi", "mat karo", "ruko", "cancel", "chhodo", "rehne do", "wait",
+                "नहीं नहीं", "नहीं-नहीं", "अरे नहीं", "रुको नहीं",
+                "नहीं", "मत करो", "रुको", "छोड़ो", "रहने दो"
+            )
+            val lower = effective.lowercase()
+            for (prefix in interruptPrefixes) {
+                if (lower == prefix) {
+                    return true to ""
+                }
+                if (lower.startsWith("$prefix ")) {
+                    val rest = effective.substring(prefix.length).trimStart(',', '.', ' ')
+                    return true to rest
+                }
+            }
+            return false to ""
+        }
+
+        fun parseIncomingCallDecision(rawText: String): Boolean? {
+            val clean = InputSanitizer.sanitizeCommandText(rawText)
+                .lowercase()
+                .trimEnd('.', ',', '!', '?', '।')
+                .trim()
+            if (clean.isBlank()) return null
+
+            val rejectWords = setOf(
+                "reject", "reject call", "decline", "decline call",
+                "cut", "cut call", "hang up", "hangup",
+                "kaat do", "call kaat do", "phone kaat do",
+                "काटो", "कॉल काटो", "कॉल काट दो", "फोन काट दो"
+            )
+            if (clean in rejectWords) return false
+
+            val answerWords = setOf(
+                "pickup", "pick up", "pick up call", "pick up the call",
+                "answer", "answer call", "answer the call",
+                "receive", "receive call", "take call", "accept", "accept call",
+                "uthao", "call uthao", "phone uthao", "receive karo", "call receive karo",
+                "उठाओ", "कॉल उठाओ", "फ़ोन उठाओ", "फोन उठाओ", "रिसीव करो", "कॉल रिसीव करो",
+                "कॉल उठा लो", "फोन उठा लो"
+            )
+            if (clean in answerWords) return true
+
+            return parseVoiceConfirmation(clean)
+        }
+
+        fun isStopSessionCommand(rawText: String): Boolean {
+            val clean = InputSanitizer.sanitizeCommandText(rawText)
+                .lowercase()
+                .trimEnd('.', ',', '!', '?', '।')
+                .trim()
+            if (clean.isBlank()) return false
+            val stopTriggers = setOf(
+                "stop", "exit", "quit", "bye", "goodbye",
+                "done", "that is all", "that's all", "thank you", "thanks",
+                "bas", "shukriya", "dhanyawad",
+                "बस", "धन्यवाद", "शुक्रिया"
+            )
+            return clean in stopTriggers
         }
     }
 }

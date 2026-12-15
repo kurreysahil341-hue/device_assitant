@@ -186,11 +186,17 @@ export const HistoryRepository = {
 
 export const PermissionRepository = {
   load(): PermissionStatusSnapshot {
-    return safeReadJson<PermissionStatusSnapshot>(PERMISSIONS_KEY, {
+    const defaults: PermissionStatusSnapshot = {
       recordAudioGranted: false,
       readContactsGranted: true,
       callPhoneGranted: false,
-    });
+      readPhoneStateGranted: true,
+      answerPhoneCallsGranted: true,
+    };
+    return {
+      ...defaults,
+      ...safeReadJson<Partial<PermissionStatusSnapshot>>(PERMISSIONS_KEY, {}),
+    };
   },
 
   save(snapshot: PermissionStatusSnapshot): void {
@@ -205,6 +211,10 @@ export const PermissionRepository = {
         return snapshot.readContactsGranted;
       case 'CALL_PHONE':
         return snapshot.callPhoneGranted;
+      case 'READ_PHONE_STATE':
+        return snapshot.readPhoneStateGranted;
+      case 'ANSWER_PHONE_CALLS':
+        return snapshot.answerPhoneCallsGranted;
     }
   },
 };
@@ -300,11 +310,7 @@ export const OfflineCommandRepository = {
     if (!target) {
       return {
         type: 'Failure',
-        message: pick(
-          language,
-          `${appName} is not installed or cannot be opened on this device.`,
-          `${appName} इस डिवाइस पर इंस्टॉल नहीं है या खोला नहीं जा सकता।`
-        ),
+        message: pick(language, `${appName} not found.`, `${appName} नहीं मिला।`),
         isOffline: true,
       };
     }
@@ -321,11 +327,7 @@ export const OfflineCommandRepository = {
     if (target.inAppAction === 'PHONE' || target.inAppAction === 'CONTACTS') {
       return {
         type: 'SpokenResponse',
-        message: pick(
-          language,
-          `To call someone, say "Call Rahul" or tap a quick command.`,
-          `कॉल करने के लिए बोलें "राहुल को कॉल करो" या त्वरित कमांड चुनें।`
-        ),
+        message: pick(language, 'Say a name to call.', 'कॉल के लिए नाम बोलें।'),
         isOffline: true,
       };
     }
@@ -333,7 +335,7 @@ export const OfflineCommandRepository = {
     if (target.webUrl) {
       return {
         type: 'SpokenResponse',
-        message: pick(language, `Opening ${target.displayName}.`, `${target.displayName} खोल रहा हूँ।`),
+        message: pick(language, `Opening ${target.displayName}.`, `${target.displayName} खुल रहा है।`),
         isOffline: true,
         actionUrl: target.webUrl,
         actionLabel: pick(language, `Open ${target.displayName}`, `${target.displayName} खोलें`),
@@ -342,7 +344,7 @@ export const OfflineCommandRepository = {
 
     return {
       type: 'SpokenResponse',
-      message: pick(language, `Opening ${target.displayName}.`, `${target.displayName} खोल रहा हूँ।`),
+      message: pick(language, `Opening ${target.displayName}.`, `${target.displayName} खुल रहा है।`),
       isOffline: true,
     };
   },
@@ -350,7 +352,7 @@ export const OfflineCommandRepository = {
   openCamera(language: AssistantLanguage): CommandExecutionResult {
     return {
       type: 'SpokenResponse',
-      message: pick(language, 'Opening camera.', 'कैमरा खोल रहा हूँ।'),
+      message: pick(language, 'Opening camera.', 'कैमरा खुल रहा है।'),
       isOffline: true,
       inAppAction: 'CAMERA',
     };
@@ -359,7 +361,7 @@ export const OfflineCommandRepository = {
   openSettings(language: AssistantLanguage): CommandExecutionResult {
     return {
       type: 'SpokenResponse',
-      message: pick(language, 'Opening settings.', 'सेटिंग्स खोल रहा हूँ।'),
+      message: pick(language, 'Opening settings.', 'सेटिंग्स खुल रही हैं।'),
       isOffline: true,
       inAppAction: 'SETTINGS',
     };
@@ -368,7 +370,7 @@ export const OfflineCommandRepository = {
   openFiles(language: AssistantLanguage): CommandExecutionResult {
     return {
       type: 'SpokenResponse',
-      message: pick(language, 'Opening files.', 'फाइल्स खोल रहा हूँ।'),
+      message: pick(language, 'Opening files.', 'फाइल्स खुल रही हैं।'),
       isOffline: true,
       inAppAction: 'FILES',
     };
@@ -387,6 +389,50 @@ export const OfflineCommandRepository = {
     return `tel:${encodeURIComponent(normalized)}`;
   },
 
+  answerIncomingCall(
+    language: AssistantLanguage,
+    hasAnswerPermission = true
+  ): CommandExecutionResult {
+    if (!hasAnswerPermission) {
+      return {
+        type: 'NeedsPermission',
+        permission: 'ANSWER_PHONE_CALLS',
+        reason: pick(
+          language,
+          'Allow answer phone calls access to pick up calls by voice.',
+          'आवाज़ से कॉल उठाने के लिए कॉल अनुमति दें।'
+        ),
+      };
+    }
+    return {
+      type: 'SpokenResponse',
+      message: pick(language, 'Picking up.', 'कॉल उठा रही हूँ।'),
+      isOffline: true,
+    };
+  },
+
+  rejectIncomingCall(
+    language: AssistantLanguage,
+    hasAnswerPermission = true
+  ): CommandExecutionResult {
+    if (!hasAnswerPermission) {
+      return {
+        type: 'NeedsPermission',
+        permission: 'ANSWER_PHONE_CALLS',
+        reason: pick(
+          language,
+          'Allow answer phone calls access to reject calls by voice.',
+          'आवाज़ से कॉल काटने के लिए कॉल अनुमति दें।'
+        ),
+      };
+    }
+    return {
+      type: 'SpokenResponse',
+      message: pick(language, 'Call rejected.', 'कॉल काट दी।'),
+      isOffline: true,
+    };
+  },
+
   executeWebIntent(intent: CommandIntent, language: AssistantLanguage): CommandExecutionResult {
     if (intent.type === 'WebSearch') {
       const safeQuery = InputSanitizer.sanitizeQueryParam(intent.query);
@@ -394,11 +440,7 @@ export const OfflineCommandRepository = {
       if (intent.engine === 'GOOGLE') {
         return {
           type: 'SpokenResponse',
-          message: pick(
-            language,
-            `Searching Google for ${intent.query}.`,
-            `गूगल पर ${intent.query} खोज रहा हूँ।`
-          ),
+          message: pick(language, `Searching ${intent.query}.`, `${intent.query} खोज रही हूँ।`),
           isOffline: false,
           actionUrl: `https://www.google.com/search?q=${encoded}`,
           actionLabel: pick(language, 'Open Google Results', 'गूगल परिणाम खोलें'),
@@ -407,11 +449,7 @@ export const OfflineCommandRepository = {
       if (intent.engine === 'YOUTUBE') {
         return {
           type: 'SpokenResponse',
-          message: pick(
-            language,
-            `Searching YouTube for ${intent.query}.`,
-            `यूट्यूब पर ${intent.query} खोज रहा हूँ।`
-          ),
+          message: pick(language, `YouTube: ${intent.query}.`, `यूट्यूब: ${intent.query}।`),
           isOffline: false,
           actionUrl: `https://www.youtube.com/results?search_query=${encoded}`,
           actionLabel: pick(language, 'Open YouTube Results', 'यूट्यूब परिणाम खोलें'),
@@ -419,11 +457,7 @@ export const OfflineCommandRepository = {
       }
       return {
         type: 'SpokenResponse',
-        message: pick(
-          language,
-          `Searching Google Maps for ${intent.query}.`,
-          `गूगल मैप्स पर ${intent.query} खोज रहा हूँ।`
-        ),
+        message: pick(language, `Maps: ${intent.query}.`, `मैप्स: ${intent.query}।`),
         isOffline: false,
         actionUrl: `https://www.google.com/maps/search/?api=1&query=${encoded}`,
         actionLabel: pick(language, 'Open Google Maps', 'गूगल मैप्स खोलें'),
@@ -435,17 +469,13 @@ export const OfflineCommandRepository = {
       if (!safeUrl) {
         return {
           type: 'Failure',
-          message: pick(
-            language,
-            'The requested URL is invalid or unsafe.',
-            'अनुरोधित URL अमान्य या असुरक्षित है।'
-          ),
+          message: pick(language, 'Invalid URL.', 'अमान्य URL।'),
           isOffline: false,
         };
       }
       return {
         type: 'SpokenResponse',
-        message: pick(language, `Opening ${safeUrl}.`, `${safeUrl} खोल रहा हूँ।`),
+        message: pick(language, 'Opening link.', 'लिंक खुल रहा है।'),
         isOffline: false,
         actionUrl: safeUrl,
         actionLabel: pick(language, 'Open Link', 'लिंक खोलें'),
@@ -454,7 +484,7 @@ export const OfflineCommandRepository = {
 
     return {
       type: 'Failure',
-      message: pick(language, 'Unsupported web command.', 'असमर्थित वेब कमांड।'),
+      message: pick(language, 'Unsupported command.', 'कमांड सपोर्टेड नहीं है।'),
       isOffline: false,
     };
   },

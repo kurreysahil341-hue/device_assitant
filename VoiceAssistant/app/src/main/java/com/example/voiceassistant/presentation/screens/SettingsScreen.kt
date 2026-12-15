@@ -358,6 +358,28 @@ fun SettingsScreen(
                     language = language,
                     onGrantClick = { onRequestPermission(Manifest.permission.CALL_PHONE) }
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                PermissionStatusRow(
+                    name = pick(
+                        language,
+                        "Incoming Call Detect (READ_PHONE_STATE)",
+                        "कॉल पहचान (READ_PHONE_STATE)"
+                    ),
+                    granted = permissionState.snapshot.readPhoneStateGranted,
+                    language = language,
+                    onGrantClick = { onRequestPermission(Manifest.permission.READ_PHONE_STATE) }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                PermissionStatusRow(
+                    name = pick(
+                        language,
+                        "Pick Up / Reject Call (ANSWER_PHONE_CALLS)",
+                        "कॉल उठाएं / काटें (ANSWER_PHONE_CALLS)"
+                    ),
+                    granted = permissionState.snapshot.answerPhoneCallsGranted,
+                    language = language,
+                    onGrantClick = { onRequestPermission(Manifest.permission.ANSWER_PHONE_CALLS) }
+                )
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(onClick = onOpenAppSettings) {
                     Text(pick(language, "Open Android App Settings", "एंड्रॉइड ऐप सेटिंग्स खोलें"))

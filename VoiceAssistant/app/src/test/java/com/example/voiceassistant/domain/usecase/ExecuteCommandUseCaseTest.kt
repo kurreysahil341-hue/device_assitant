@@ -144,4 +144,20 @@ class ExecuteCommandUseCaseTest {
         assertTrue(result is CommandExecutionResult.NeedsPermission)
         assertEquals(Manifest.permission.READ_CONTACTS, (result as CommandExecutionResult.NeedsPermission).permission)
     }
+
+    @Test
+    fun `incoming call pickup and reject route to offline repository`() = runTest {
+        every { offlineCommandRepository.answerIncomingCall(AssistantLanguage.ENGLISH) } returns
+            CommandExecutionResult.SpokenResponse("Picking up.", isOffline = true)
+        every { offlineCommandRepository.rejectIncomingCall(AssistantLanguage.ENGLISH) } returns
+            CommandExecutionResult.SpokenResponse("Call rejected.", isOffline = true)
+
+        val (_, pickupResult) = useCase("pickup")
+        val (_, rejectResult) = useCase("reject call")
+
+        assertTrue(pickupResult is CommandExecutionResult.SpokenResponse)
+        assertEquals("Picking up.", (pickupResult as CommandExecutionResult.SpokenResponse).message)
+        assertTrue(rejectResult is CommandExecutionResult.SpokenResponse)
+        assertEquals("Call rejected.", (rejectResult as CommandExecutionResult.SpokenResponse).message)
+    }
 }

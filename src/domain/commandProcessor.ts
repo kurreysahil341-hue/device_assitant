@@ -1,6 +1,7 @@
 import {
   AssistantLanguage,
   CommandIntent,
+  ContactMatch,
   VoiceCommand,
   findSystemAppTarget,
 } from './models';
@@ -258,6 +259,59 @@ export const CommandProcessor = {
       return { type: 'CheckNetworkStatus', requiresInternet: false };
     }
 
+    const answerClean = lower.replace(/[.,!?।]+$/g, '').trim();
+    const answerTriggers = [
+      'pickup',
+      'pick up',
+      'pick up call',
+      'pick up the call',
+      'answer',
+      'answer call',
+      'answer the call',
+      'receive',
+      'receive call',
+      'take call',
+      'accept',
+      'accept call',
+      'uthao',
+      'call uthao',
+      'phone uthao',
+      'receive karo',
+      'call receive karo',
+      'उठाओ',
+      'कॉल उठाओ',
+      'फ़ोन उठाओ',
+      'फोन उठाओ',
+      'रिसीव करो',
+      'कॉल रिसीव करो',
+      'कॉल उठा लो',
+      'फोन उठा लो',
+    ];
+    if (answerTriggers.includes(answerClean)) {
+      return { type: 'AnswerCall', requiresInternet: false };
+    }
+
+    const rejectTriggers = [
+      'reject',
+      'reject call',
+      'decline',
+      'decline call',
+      'cut call',
+      'cut the call',
+      'hang up',
+      'hangup',
+      'kaat do',
+      'call kaat do',
+      'phone kaat do',
+      'काटो',
+      'कॉल काटो',
+      'कॉल काट दो',
+      'फोन काट दो',
+    ];
+    if (rejectTriggers.includes(answerClean)) {
+      return { type: 'RejectCall', requiresInternet: false };
+    }
+
     const callIntent = parseCallIntent(text, lower);
     if (callIntent) return callIntent;
 
@@ -283,5 +337,324 @@ export const CommandProcessor = {
     const language = this.detectLanguage(effectiveText, preferredLanguage);
     const intent = this.parseIntent(effectiveText);
     return { rawText: effectiveText, language, intent };
+  },
+
+  parseVoiceConfirmation(rawText: string): 'YES' | 'NO' | null {
+    const clean = InputSanitizer.sanitizeCommandText(rawText).toLowerCase();
+    if (!clean) return null;
+
+    const yesWords = [
+      'yes',
+      'yeah',
+      'yep',
+      'ok',
+      'okay',
+      'sure',
+      'confirm',
+      'call',
+      'call now',
+      'do it',
+      'go ahead',
+      'haan',
+      'ha',
+      'han',
+      'ji',
+      'karo',
+      'call karo',
+      'हाँ',
+      'हां',
+      'जी',
+      'ठीक है',
+      'कॉल करो',
+      'कर दो',
+    ];
+    const noWords = [
+      'no',
+      'nope',
+      'nah',
+      'cancel',
+      'stop',
+      'dont',
+      "don't",
+      'never mind',
+      'nahi',
+      'na',
+      'mat',
+      'mat karo',
+      'ना',
+      'नहीं',
+      'रद्द',
+      'रद्द करो',
+      'मत करो',
+    ];
+
+    if (noWords.some((w) => clean === w || clean.includes(w))) return 'NO';
+    if (yesWords.some((w) => clean === w || clean.includes(w))) return 'YES';
+    return null;
+  },
+
+  parseContactSelectionChoice(
+    rawText: string,
+    matches: ContactMatch[]
+  ): ContactMatch | null {
+    const clean = InputSanitizer.sanitizeCommandText(rawText).toLowerCase();
+    if (!clean || matches.length === 0) return null;
+
+    const ordinalMatchers: Array<{ index: number; tokens: string[] }> = [
+      { index: 0, tokens: ['1', 'one', 'first', '1st', 'पहला', 'एक', 'pehla'] },
+      { index: 1, tokens: ['2', 'two', 'second', '2nd', 'दूसरा', 'दो', 'doosra', 'dusra'] },
+      { index: 2, tokens: ['3', 'three', 'third', '3rd', 'तीसरा', 'तीन', 'teesra'] },
+      { index: 3, tokens: ['4', 'four', 'fourth', '4th', 'चौथा', 'चार', 'chautha'] },
+    ];
+
+    for (const item of ordinalMatchers) {
+      if (
+        item.index < matches.length &&
+        item.tokens.some((t) => clean === t || clean.split(/\s+/).includes(t))
+      ) {
+        return matches[item.index];
+      }
+    }
+
+    return (
+      matches.find((m) => clean.includes(m.displayName.toLowerCase())) ?? null
+    );
+  },
+
+  isNainaOffCommand(rawText: string): boolean {
+    const sanitized = InputSanitizer.sanitizeCommandText(rawText);
+    const wakeMatch = WakeWordDetector.detect(sanitized);
+    const effective = (wakeMatch.matched ? wakeMatch.trailingCommand : sanitized)
+      .toLowerCase()
+      .replace(/[.,!?।]+$/g, '')
+      .trim();
+    if (!effective) return false;
+    const offTriggers = [
+      'off',
+      'turn off',
+      'go off',
+      'go to sleep',
+      'sleep',
+      'sleep mode',
+      'deactivate',
+      'pause',
+      'mute',
+      'standby',
+      'stand by',
+      'shut down',
+      'stop listening',
+      'band ho ja',
+      'band ho jao',
+      'band ho',
+      'band kar',
+      'band karo',
+      'band kar do',
+      'off ho ja',
+      'off ho jao',
+      'off karo',
+      'so ja',
+      'so jao',
+      'chup ho ja',
+      'chup raho',
+      'बंद हो जा',
+      'बंद हो जाओ',
+      'बंद हो',
+      'बंद करो',
+      'बंद कर दो',
+      'ऑफ हो जा',
+      'ऑफ हो जाओ',
+      'सो जा',
+      'सो जाओ',
+      'चुप हो जा',
+    ];
+    return offTriggers.some((t) => effective === t);
+  },
+
+  isNainaOnCommand(rawText: string): boolean {
+    const sanitized = InputSanitizer.sanitizeCommandText(rawText);
+    const wakeMatch = WakeWordDetector.detect(sanitized);
+    const effective = (wakeMatch.matched ? wakeMatch.trailingCommand : sanitized)
+      .toLowerCase()
+      .replace(/[.,!?।]+$/g, '')
+      .trim();
+    if (!effective) return false;
+    const onTriggers = [
+      'on',
+      'turn on',
+      'on ho',
+      'on ho ja',
+      'on ho jao',
+      'on karo',
+      'chalu ho',
+      'chalu ho ja',
+      'chalu ho jao',
+      'chalu karo',
+      'shuru ho ja',
+      'shuru karo',
+      'activate',
+      'activate ho ja',
+      'wake up',
+      'uth ja',
+      'utho',
+      'jago',
+      'jag jao',
+      'start',
+      'resume',
+      'unmute',
+      'wapas aao',
+      'ऑन हो जा',
+      'ऑन हो जाओ',
+      'ऑन हो',
+      'ऑन करो',
+      'चालू हो जा',
+      'चालू हो जाओ',
+      'चालू करो',
+      'शुरू हो जा',
+      'शुरू करो',
+      'उठ जा',
+      'जागो',
+      'एक्टिवेट हो जा',
+      'एक्टिवेट',
+    ];
+    return onTriggers.some((t) => effective === t);
+  },
+
+  parseInterruptCommand(
+    rawText: string
+  ): { interrupted: boolean; trailingCommand: string } {
+    const sanitized = InputSanitizer.sanitizeCommandText(rawText);
+    const wakeMatch = WakeWordDetector.detect(sanitized);
+    const effective = (wakeMatch.matched && wakeMatch.trailingCommand
+      ? wakeMatch.trailingCommand
+      : sanitized
+    )
+      .replace(/^[.,!?।\s]+|[.,!?।\s]+$/g, '')
+      .trim();
+    if (!effective) return { interrupted: false, trailingCommand: '' };
+
+    const interruptPrefixes = [
+      'nahi nahi',
+      'nahi-nahi',
+      'no no',
+      'nope nope',
+      'are nahi',
+      'ruko nahi',
+      'nahi',
+      'mat karo',
+      'ruko',
+      'cancel',
+      'chhodo',
+      'rehne do',
+      'wait',
+      'नहीं नहीं',
+      'नहीं-नहीं',
+      'अरे नहीं',
+      'रुको नहीं',
+      'नहीं',
+      'मत करो',
+      'रुको',
+      'छोड़ो',
+      'रहने दो',
+    ];
+
+    const lower = effective.toLowerCase();
+    for (const prefix of interruptPrefixes) {
+      if (lower === prefix) {
+        return { interrupted: true, trailingCommand: '' };
+      }
+      if (lower.startsWith(`${prefix} `)) {
+        const rest = effective.slice(prefix.length).replace(/^[,.\s]+/, '').trim();
+        return { interrupted: true, trailingCommand: rest };
+      }
+    }
+    return { interrupted: false, trailingCommand: '' };
+  },
+
+  parseIncomingCallDecision(rawText: string): 'ANSWER' | 'REJECT' | null {
+    const clean = InputSanitizer.sanitizeCommandText(rawText)
+      .toLowerCase()
+      .replace(/[.,!?।]+$/g, '')
+      .trim();
+    if (!clean) return null;
+
+    const rejectWords = [
+      'reject',
+      'reject call',
+      'decline',
+      'decline call',
+      'cut',
+      'cut call',
+      'hang up',
+      'hangup',
+      'kaat do',
+      'call kaat do',
+      'phone kaat do',
+      'काटो',
+      'कॉल काटो',
+      'कॉल काट दो',
+      'फोन काट दो',
+    ];
+    if (rejectWords.includes(clean)) return 'REJECT';
+
+    const answerWords = [
+      'pickup',
+      'pick up',
+      'pick up call',
+      'pick up the call',
+      'answer',
+      'answer call',
+      'answer the call',
+      'receive',
+      'receive call',
+      'take call',
+      'accept',
+      'accept call',
+      'uthao',
+      'call uthao',
+      'phone uthao',
+      'receive karo',
+      'call receive karo',
+      'उठाओ',
+      'कॉल उठाओ',
+      'फ़ोन उठाओ',
+      'फोन उठाओ',
+      'रिसीव करो',
+      'कॉल रिसीव करो',
+      'कॉल उठा लो',
+      'फोन उठा लो',
+    ];
+    if (answerWords.includes(clean)) return 'ANSWER';
+
+    const confirm = this.parseVoiceConfirmation(clean);
+    if (confirm === 'YES') return 'ANSWER';
+    if (confirm === 'NO') return 'REJECT';
+    return null;
+  },
+
+  isStopSessionCommand(rawText: string): boolean {
+    const clean = InputSanitizer.sanitizeCommandText(rawText)
+      .toLowerCase()
+      .replace(/[.,!?।]+$/g, '')
+      .trim();
+    if (!clean) return false;
+    const stopTriggers = [
+      'stop',
+      'exit',
+      'quit',
+      'bye',
+      'goodbye',
+      'done',
+      'that is all',
+      "that's all",
+      'thank you',
+      'thanks',
+      'bas',
+      'shukriya',
+      'dhanyawad',
+      'बस',
+      'धन्यवाद',
+      'शुक्रिया',
+    ];
+    return stopTriggers.some((t) => clean === t);
   },
 };

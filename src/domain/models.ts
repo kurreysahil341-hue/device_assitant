@@ -153,6 +153,8 @@ export function findSystemAppTarget(query: string): SystemAppTarget | null {
 
 export type CommandIntent =
   | { type: 'CallContact'; contactQuery: string; directNumber: string | null; requiresInternet: false }
+  | { type: 'AnswerCall'; requiresInternet: false }
+  | { type: 'RejectCall'; requiresInternet: false }
   | { type: 'OpenApp'; appName: string; target: SystemAppTarget | null; requiresInternet: false }
   | { type: 'OpenCamera'; requiresInternet: false }
   | { type: 'OpenSettings'; requiresInternet: false }
@@ -197,12 +199,19 @@ export interface SecurityAssessment {
   hasWarnings: boolean;
 }
 
-export type PermissionName = 'RECORD_AUDIO' | 'READ_CONTACTS' | 'CALL_PHONE';
+export type PermissionName =
+  | 'RECORD_AUDIO'
+  | 'READ_CONTACTS'
+  | 'CALL_PHONE'
+  | 'READ_PHONE_STATE'
+  | 'ANSWER_PHONE_CALLS';
 
 export interface PermissionStatusSnapshot {
   recordAudioGranted: boolean;
   readContactsGranted: boolean;
   callPhoneGranted: boolean;
+  readPhoneStateGranted: boolean;
+  answerPhoneCallsGranted: boolean;
 }
 
 export interface PermissionPromptState {

@@ -84,4 +84,36 @@ class CommandProcessorTest {
         val cmd = processor.process("कैमरा खोलो", AssistantLanguage.ENGLISH)
         assertEquals(AssistantLanguage.HINDI, cmd.language)
     }
+
+    @Test
+    fun `detects Hey Naina off, on, and nahi nahi interrupt commands`() {
+        assertTrue(CommandProcessor.isNainaOffCommand("Hey Naina band ho ja"))
+        assertTrue(CommandProcessor.isNainaOffCommand("हे नैना बंद हो जा"))
+        assertTrue(CommandProcessor.isNainaOnCommand("Hey Naina on ho ja"))
+        assertTrue(CommandProcessor.isNainaOnCommand("हे नैना चालू हो जा"))
+
+        val interrupt = CommandProcessor.parseInterruptCommand("नहीं नहीं")
+        assertTrue(interrupt.first)
+        assertEquals("", interrupt.second)
+
+        val interruptWithFollowUp = CommandProcessor.parseInterruptCommand("nahi nahi open camera")
+        assertTrue(interruptWithFollowUp.first)
+        assertEquals("open camera", interruptWithFollowUp.second)
+    }
+
+    @Test
+    fun `parses incoming call pickup and reject intents and voice decisions`() {
+        assertEquals(CommandIntent.AnswerCall, processor.parseIntent("pick up the call"))
+        assertEquals(CommandIntent.AnswerCall, processor.parseIntent("call uthao"))
+        assertEquals(CommandIntent.AnswerCall, processor.parseIntent("कॉल उठाओ"))
+        assertEquals(CommandIntent.RejectCall, processor.parseIntent("reject call"))
+        assertEquals(CommandIntent.RejectCall, processor.parseIntent("call kaat do"))
+
+        assertEquals(true, CommandProcessor.parseIncomingCallDecision("pickup"))
+        assertEquals(true, CommandProcessor.parseIncomingCallDecision("उठाओ"))
+        assertEquals(true, CommandProcessor.parseIncomingCallDecision("haan"))
+        assertEquals(false, CommandProcessor.parseIncomingCallDecision("reject"))
+        assertEquals(false, CommandProcessor.parseIncomingCallDecision("काटो"))
+        assertEquals(null, CommandProcessor.parseIncomingCallDecision("open camera"))
+    }
 }

@@ -36,4 +36,8 @@ interface OfflineCommandRepository {
         intent: CommandIntent,
         language: AssistantLanguage
     ): CommandExecutionResult
+
+    fun answerIncomingCall(language: AssistantLanguage): CommandExecutionResult
+
+    fun rejectIncomingCall(language: AssistantLanguage): CommandExecutionResult
 }

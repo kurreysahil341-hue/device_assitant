@@ -44,6 +44,10 @@ class ExecuteCommandUseCase @Inject constructor(
         return when (intent) {
             is CommandIntent.CallContact -> handleCallContact(intent, language)
 
+            CommandIntent.AnswerCall -> offlineCommandRepository.answerIncomingCall(language)
+
+            CommandIntent.RejectCall -> offlineCommandRepository.rejectIncomingCall(language)
+
             is CommandIntent.OpenApp -> offlineCommandRepository.launchSystemApp(
                 target = intent.target,
                 appName = intent.appName,
@@ -67,8 +71,8 @@ class ExecuteCommandUseCase @Inject constructor(
                     CommandExecutionResult.OfflineUnsupported(
                         pick(
                             language,
-                            "You are offline. Web search and opening links require an internet connection.",
-                            "अभी इंटरनेट बंद है। वेब सर्च और लिंक खोलने के लिए इंटरनेट कनेक्शन आवश्यक है।"
+                            "Offline. Needs internet.",
+                            "इंटरनेट बंद है।"
                         )
                     )
                 } else {
@@ -81,8 +85,8 @@ class ExecuteCommandUseCase @Inject constructor(
                     CommandExecutionResult.OfflineUnsupported(
                         pick(
                             language,
-                            "You are offline, so online AI assistance is unavailable. You can still call contacts, open apps, or check settings.",
-                            "अभी इंटरनेट उपलब्ध नहीं है, इसलिए ऑनलाइन AI सहायता बंद है। आप अभी भी कॉल, कॉन्टैक्ट्स और ऐप खोलने जैसे ऑफ़लाइन काम कर सकते हैं।"
+                            "Offline. Local commands work.",
+                            "इंटरनेट नहीं है। ऑफ़लाइन काम चलेंगे।"
                         )
                     )
                 } else {
@@ -102,8 +106,8 @@ class ExecuteCommandUseCase @Inject constructor(
             is CommandIntent.Unknown -> CommandExecutionResult.Failure(
                 message = pick(
                     language,
-                    "I did not catch a command. Please try speaking again.",
-                    "मुझे कोई कमांड समझ नहीं आया। कृपया दोबारा बोलें।"
+                    "Didn't catch that.",
+                    "समझ नहीं आया।"
                 ),
                 isOffline = true
             )
@@ -121,8 +125,8 @@ class ExecuteCommandUseCase @Inject constructor(
                 return CommandExecutionResult.Failure(
                     message = pick(
                         language,
-                        "That phone number does not appear valid.",
-                        "यह फ़ोन नंबर मान्य नहीं लग रहा है।"
+                        "Invalid number.",
+                        "नंबर गलत है।"
                     ),
                     isOffline = true
                 )
@@ -136,8 +140,8 @@ class ExecuteCommandUseCase @Inject constructor(
                 ),
                 promptMessage = pick(
                     language,
-                    "Ready to call $normalized. Please confirm.",
-                    "$normalized पर कॉल करने के लिए तैयार हूँ। कृपया पुष्टि करें।"
+                    "Call $normalized?",
+                    "$normalized को कॉल करूँ?"
                 )
             )
         }
@@ -147,8 +151,8 @@ class ExecuteCommandUseCase @Inject constructor(
             return CommandExecutionResult.Failure(
                 message = pick(
                     language,
-                    "Please say the contact name or phone number you want to call.",
-                    "कृपया बताएं कि आप किसे या किस नंबर पर कॉल करना चाहते हैं।"
+                    "Say a contact or number.",
+                    "नाम या नंबर बोलें।"
                 ),
                 isOffline = true
             )
@@ -159,8 +163,8 @@ class ExecuteCommandUseCase @Inject constructor(
             return CommandExecutionResult.Failure(
                 message = pick(
                     language,
-                    "The phone number $query is incomplete or invalid.",
-                    "फ़ोन नंबर $query अधूरा या अमान्य है।"
+                    "Invalid number.",
+                    "नंबर गलत है।"
                 ),
                 isOffline = true
             )
@@ -171,8 +175,8 @@ class ExecuteCommandUseCase @Inject constructor(
                 permission = Manifest.permission.READ_CONTACTS,
                 reason = pick(
                     language,
-                    "Contacts permission is needed to find $query on your device.",
-                    "आपके डिवाइस में $query को खोजने के लिए कॉन्टैक्ट्स की अनुमति आवश्यक है।"
+                    "Allow contacts access for $query.",
+                    "$query खोजने के लिए कॉन्टैक्ट अनुमति दें।"
                 )
             )
 
@@ -187,8 +191,8 @@ class ExecuteCommandUseCase @Inject constructor(
                     CommandExecutionResult.Failure(
                         message = pick(
                             language,
-                            "No contact found matching $query.",
-                            "$query नाम का कोई कॉन्टैक्ट नहीं मिला।"
+                            "$query not found.",
+                            "$query नहीं मिला।"
                         ),
                         isOffline = true
                     )
@@ -198,8 +202,8 @@ class ExecuteCommandUseCase @Inject constructor(
                         matches = matches,
                         promptMessage = pick(
                             language,
-                            "I found multiple matching contacts or numbers for $query. Please select one.",
-                            "$query के लिए एक से अधिक कॉन्टैक्ट या नंबर मिले हैं। कृपया एक चुनें।"
+                            "Which $query?",
+                            "कौन सा $query?"
                         )
                     )
                 } else {
@@ -209,8 +213,8 @@ class ExecuteCommandUseCase @Inject constructor(
                         CommandExecutionResult.Failure(
                             message = pick(
                                 language,
-                                "${contact.displayName} does not have a valid phone number.",
-                                "${contact.displayName} का फ़ोन नंबर मान्य नहीं है।"
+                                "Invalid number.",
+                                "नंबर गलत है।"
                             ),
                             isOffline = true
                         )
@@ -224,8 +228,8 @@ class ExecuteCommandUseCase @Inject constructor(
                             ),
                             promptMessage = pick(
                                 language,
-                                "Call ${contact.displayName} at $number?",
-                                "क्या ${contact.displayName} को $number पर कॉल करें?"
+                                "Call ${contact.displayName}?",
+                                "${contact.displayName} को कॉल करूँ?"
                             )
                         )
                     }

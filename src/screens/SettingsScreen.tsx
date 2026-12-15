@@ -430,6 +430,28 @@ export function SettingsScreen({
                 onAllow={() => onTogglePermission('CALL_PHONE', true)}
                 onRevoke={() => onTogglePermission('CALL_PHONE', false)}
               />
+              <PermissionStatusRow
+                name={pick(
+                  language,
+                  'Incoming Call Detect (READ_PHONE_STATE)',
+                  'कॉल पहचान (READ_PHONE_STATE)'
+                )}
+                granted={permissions.readPhoneStateGranted}
+                language={language}
+                onAllow={() => onTogglePermission('READ_PHONE_STATE', true)}
+                onRevoke={() => onTogglePermission('READ_PHONE_STATE', false)}
+              />
+              <PermissionStatusRow
+                name={pick(
+                  language,
+                  'Pick Up / Reject Call (ANSWER_PHONE_CALLS)',
+                  'कॉल उठाएं / काटें (ANSWER_PHONE_CALLS)'
+                )}
+                granted={permissions.answerPhoneCallsGranted}
+                language={language}
+                onAllow={() => onTogglePermission('ANSWER_PHONE_CALLS', true)}
+                onRevoke={() => onTogglePermission('ANSWER_PHONE_CALLS', false)}
+              />
             </div>
           </SettingsSectionCard>
 

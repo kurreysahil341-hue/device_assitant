@@ -2,11 +2,15 @@ package com.example.voiceassistant.presentation.viewmodel
 
 import android.Manifest
 import android.content.Intent
+import android.speech.SpeechRecognizer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.voiceassistant.data.speech.SpeechEvent
 import com.example.voiceassistant.data.speech.SpeechRecognitionManager
 import com.example.voiceassistant.data.speech.TextToSpeechManager
+import com.example.voiceassistant.data.speech.WakeWordCoordinator
+import com.example.voiceassistant.domain.intent.CommandProcessor
+import com.example.voiceassistant.domain.intent.WakeWordDetector
 import com.example.voiceassistant.domain.model.AssistantLanguage
 import com.example.voiceassistant.domain.model.AssistantSettings
 import com.example.voiceassistant.domain.model.AssistantStatus
@@ -24,6 +28,7 @@ import com.example.voiceassistant.domain.repository.SettingsRepository
 import com.example.voiceassistant.domain.usecase.ExecuteCommandUseCase
 import com.example.voiceassistant.utils.BilingualTextProvider.pick
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -45,6 +50,8 @@ data class VoiceAssistantUiState(
     val contactSelectionState: ContactSelectionUiState? = null,
     val pendingCallRequest: PendingCallRequest? = null,
     val isTtsAvailable: Boolean = true,
+    val isNainaSleeping: Boolean = false,
+    val isIncomingCallRinging: Boolean = false,
     val securityAssessment: SecurityAssessment = SecurityAssessment()
 )
 
@@ -67,7 +74,8 @@ class VoiceAssistantViewModel @Inject constructor(
     private val executeCommandUseCase: ExecuteCommandUseCase,
     private val speechRecognitionManager: SpeechRecognitionManager,
     private val textToSpeechManager: TextToSpeechManager,
-    private val deviceSecurityChecker: DeviceSecurityChecker
+    private val deviceSecurityChecker: DeviceSecurityChecker,
+    private val wakeWordCoordinator: WakeWordCoordinator
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -79,6 +87,11 @@ class VoiceAssistantViewModel @Inject constructor(
     val events: SharedFlow<AssistantUiEvent> = _events.asSharedFlow()
 
     private var lastPendingCallQuery: String? = null
+    private var handsFreeSessionActive: Boolean = false
+    private var launchedExternalActivity: Boolean = false
+    private var hasRecordAudioCached: Boolean = false
+    private var wasSpeaking: Boolean = false
+    private var wasIncomingCallRinging: Boolean = false
 
     init {
         networkRepository.startMonitoring()
@@ -87,6 +100,63 @@ class VoiceAssistantViewModel @Inject constructor(
     }
 
     private fun observeCoreFlows() {
+        viewModelScope.launch {
+            wakeWordCoordinator.isNainaSleeping.collect { sleeping ->
+                _uiState.update { it.copy(isNainaSleeping = sleeping) }
+            }
+        }
+
+        viewModelScope.launch {
+            wakeWordCoordinator.isIncomingCallRinging.collect { ringing ->
+                val justStarted = ringing && !wasIncomingCallRinging
+                wasIncomingCallRinging = ringing
+                _uiState.update { it.copy(isIncomingCallRinging = ringing) }
+
+                if (justStarted &&
+                    (wakeWordCoordinator.isAppInForeground.value || !wakeWordCoordinator.isServiceRunning.value)
+                ) {
+                    wakeWordCoordinator.setNainaSleeping(false)
+                    launchedExternalActivity = false
+                    val lang = _uiState.value.settings.preferredLanguage
+                    val autoSpeak = _uiState.value.settings.autoSpeakResponses
+                    val prompt = pick(lang, "Incoming call. Pick up?", "कॉल आ रही है। उठाऊँ?")
+                    handsFreeSessionActive = hasRecordAudioCached
+                    _uiState.update {
+                        it.copy(
+                            isIncomingCallRinging = true,
+                            isNainaSleeping = false,
+                            lastResponseText = prompt,
+                            status = if (autoSpeak && it.isTtsAvailable) {
+                                AssistantStatus.Speaking(prompt)
+                            } else {
+                                AssistantStatus.Idle
+                            }
+                        )
+                    }
+                    if (autoSpeak) {
+                        textToSpeechManager.speak(prompt, lang)
+                    }
+                    scheduleSilentFollowUpIfTtsDisabled(autoSpeak)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            wakeWordCoordinator.isInPhoneCall.collect { inCall ->
+                if (inCall) {
+                    handsFreeSessionActive = false
+                    speechRecognitionManager.cancel()
+                    _uiState.update {
+                        if (it.status is AssistantStatus.Listening) {
+                            it.copy(status = AssistantStatus.Idle)
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
+        }
+
         viewModelScope.launch {
             combine(
                 networkRepository.networkState,
@@ -97,6 +167,8 @@ class VoiceAssistantViewModel @Inject constructor(
             ) { network, settings, history, speaking, ttsAvailable ->
                 CoreSnapshot(network, settings, history, speaking, ttsAvailable)
             }.collect { snap ->
+                val finishedSpeaking = wasSpeaking && !snap.speaking
+                wasSpeaking = snap.speaking
                 _uiState.update { current ->
                     val updatedStatus = when {
                         snap.speaking && current.status !is AssistantStatus.Listening ->
@@ -116,6 +188,26 @@ class VoiceAssistantViewModel @Inject constructor(
                         isTtsAvailable = snap.ttsAvailable,
                         pendingCallRequest = updatedPendingCall
                     )
+                }
+
+                if (finishedSpeaking &&
+                    handsFreeSessionActive &&
+                    !launchedExternalActivity &&
+                    !wakeWordCoordinator.isNainaSleeping.value &&
+                    hasRecordAudioCached
+                ) {
+                    val statusNow = _uiState.value.status
+                    if (statusNow !is AssistantStatus.Listening &&
+                        statusNow !is AssistantStatus.Processing
+                    ) {
+                        delay(220L)
+                        if (handsFreeSessionActive &&
+                            !launchedExternalActivity &&
+                            !wakeWordCoordinator.isNainaSleeping.value
+                        ) {
+                            startListening(hasRecordAudioPermission = true)
+                        }
+                    }
                 }
             }
         }
@@ -161,11 +253,19 @@ class VoiceAssistantViewModel @Inject constructor(
                     }
 
                     is SpeechEvent.Error -> {
-                        _uiState.update {
-                            it.copy(
-                                status = AssistantStatus.Error(event.message),
-                                lastResponseText = event.message
-                            )
+                        val isQuietTimeout = event.errorCode == SpeechRecognizer.ERROR_NO_MATCH ||
+                            event.errorCode == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                        if (handsFreeSessionActive && isQuietTimeout) {
+                            handsFreeSessionActive = false
+                            _uiState.update { it.copy(status = AssistantStatus.Idle) }
+                        } else {
+                            handsFreeSessionActive = false
+                            _uiState.update {
+                                it.copy(
+                                    status = AssistantStatus.Error(event.message),
+                                    lastResponseText = event.message
+                                )
+                            }
                         }
                     }
                 }
@@ -173,9 +273,27 @@ class VoiceAssistantViewModel @Inject constructor(
         }
     }
 
+    fun startHandsFreeFromWake(trailingCommand: String, hasRecordAudioPermission: Boolean) {
+        hasRecordAudioCached = hasRecordAudioPermission
+        launchedExternalActivity = false
+        if (trailingCommand.isNotBlank() && CommandProcessor.isNainaOffCommand(trailingCommand)) {
+            handsFreeSessionActive = false
+            handleCommandText(trailingCommand)
+            return
+        }
+        wakeWordCoordinator.setNainaSleeping(false)
+        handsFreeSessionActive = hasRecordAudioPermission
+        if (trailingCommand.isNotBlank()) {
+            handleCommandText(trailingCommand)
+        } else {
+            startListening(hasRecordAudioPermission = hasRecordAudioPermission)
+        }
+    }
+
     fun startListening(hasRecordAudioPermission: Boolean) {
         val language = _uiState.value.settings.preferredLanguage
         if (!hasRecordAudioPermission) {
+            handsFreeSessionActive = false
             _events.tryEmit(
                 AssistantUiEvent.RequestPermission(
                     permission = Manifest.permission.RECORD_AUDIO,
@@ -185,24 +303,28 @@ class VoiceAssistantViewModel @Inject constructor(
             return
         }
 
+        hasRecordAudioCached = true
         if (_uiState.value.status is AssistantStatus.Listening) {
+            handsFreeSessionActive = false
             speechRecognitionManager.stopListening()
             return
         }
 
+        wakeWordCoordinator.setNainaSleeping(false)
+        launchedExternalActivity = false
         textToSpeechManager.stop()
         val preferOffline = _uiState.value.networkState.isOffline
         _uiState.update {
             it.copy(
-                status = AssistantStatus.Listening(rmsDb = 0f, partialText = ""),
-                contactSelectionState = null,
-                pendingCallRequest = null
+                status = AssistantStatus.Listening(rmsDb = 0f, partialText = "")
             )
         }
         speechRecognitionManager.startListening(language, preferOffline)
     }
 
     fun stopListeningOrSpeaking() {
+        handsFreeSessionActive = false
+        launchedExternalActivity = false
         speechRecognitionManager.cancel()
         textToSpeechManager.stop()
         _uiState.update { it.copy(status = AssistantStatus.Idle) }
@@ -211,6 +333,185 @@ class VoiceAssistantViewModel @Inject constructor(
     fun handleCommandText(rawText: String) {
         val cleanText = rawText.trim()
         if (cleanText.isBlank()) return
+
+        val currentState = _uiState.value
+        val language = currentState.settings.preferredLanguage
+
+        // Voice Sleep / Off command ("Hey Naina band ho ja", "band ho ja", "sleep")
+        if (CommandProcessor.isNainaOffCommand(cleanText)) {
+            wakeWordCoordinator.setNainaSleeping(true)
+            handsFreeSessionActive = false
+            launchedExternalActivity = false
+            speechRecognitionManager.cancel()
+            textToSpeechManager.stop()
+            val msg = pick(language, "Paused.", "बंद हो गई।")
+            _uiState.update {
+                it.copy(
+                    pendingCallRequest = null,
+                    contactSelectionState = null,
+                    status = AssistantStatus.Idle,
+                    lastResponseText = msg
+                )
+            }
+            if (currentState.settings.autoSpeakResponses) {
+                textToSpeechManager.speak(msg, language)
+            }
+            return
+        }
+
+        // Voice Wake / On command ("Hey Naina on ho ja", "on ho ja", "chalu ho ja")
+        if (CommandProcessor.isNainaOnCommand(cleanText)) {
+            val wasSleeping = wakeWordCoordinator.isNainaSleeping.value
+            wakeWordCoordinator.setNainaSleeping(false)
+            handsFreeSessionActive = hasRecordAudioCached
+            launchedExternalActivity = false
+            val msg = if (wasSleeping) {
+                pick(language, "I'm on.", "ऑन हो गई।")
+            } else {
+                pick(language, "Already on.", "पहले से ऑन हूँ।")
+            }
+            _uiState.update {
+                it.copy(
+                    status = AssistantStatus.Idle,
+                    lastResponseText = msg
+                )
+            }
+            if (currentState.settings.autoSpeakResponses) {
+                textToSpeechManager.speak(msg, language)
+            }
+            scheduleSilentFollowUpIfTtsDisabled(currentState.settings.autoSpeakResponses)
+            return
+        }
+
+        val wakeCheck = WakeWordDetector.detect(cleanText)
+        if (wakeWordCoordinator.isNainaSleeping.value && !wakeCheck.matched) {
+            return
+        }
+        if (wakeWordCoordinator.isNainaSleeping.value && wakeCheck.matched) {
+            wakeWordCoordinator.setNainaSleeping(false)
+        }
+
+        // Mid-action interruption ("nahi nahi", "नहीं नहीं", "no no", "ruko", "cancel")
+        val (interrupted, trailingAfterInterrupt) = CommandProcessor.parseInterruptCommand(cleanText)
+        if (interrupted) {
+            textToSpeechManager.stop()
+            _uiState.update {
+                it.copy(
+                    pendingCallRequest = null,
+                    contactSelectionState = null
+                )
+            }
+            if (trailingAfterInterrupt.isNotBlank()) {
+                handleCommandText(trailingAfterInterrupt)
+                return
+            }
+            val isHindiSpeech = language == AssistantLanguage.HINDI ||
+                Regex("[\\u0900-\\u097F]").containsMatchIn(cleanText) ||
+                Regex("\\b(?:nahi|ruko|mat|are|chhodo|rehne)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleanText)
+            val askText = if (isHindiSpeech) {
+                "क्या हुआ यार, क्या करूँ?"
+            } else {
+                "What happened, buddy? What should I do?"
+            }
+            val askLang = if (isHindiSpeech) AssistantLanguage.HINDI else AssistantLanguage.ENGLISH
+            handsFreeSessionActive = hasRecordAudioCached
+            launchedExternalActivity = false
+            _uiState.update {
+                it.copy(
+                    status = AssistantStatus.Idle,
+                    lastResponseText = askText
+                )
+            }
+            if (currentState.settings.autoSpeakResponses) {
+                textToSpeechManager.speak(askText, askLang)
+            }
+            scheduleSilentFollowUpIfTtsDisabled(currentState.settings.autoSpeakResponses)
+            return
+        }
+
+        // Hands-free voice pickup/reject when an incoming call is ringing
+        if (currentState.isIncomingCallRinging) {
+            when (CommandProcessor.parseIncomingCallDecision(cleanText)) {
+                true -> {
+                    answerIncomingCall()
+                    return
+                }
+                false -> {
+                    rejectIncomingCall()
+                    return
+                }
+                null -> Unit
+            }
+        }
+
+        // Hands-free voice confirmation for pending call dialog
+        if (currentState.pendingCallRequest != null) {
+            when (CommandProcessor.parseVoiceConfirmation(cleanText)) {
+                true -> {
+                    onConfirmCall(forceDialerFallback = false)
+                    return
+                }
+                false -> {
+                    val cancelled = pick(
+                        language,
+                        "Cancelled. What next?",
+                        "रद्द। क्या हुआ यार, क्या करूँ?"
+                    )
+                    _uiState.update {
+                        it.copy(
+                            pendingCallRequest = null,
+                            status = AssistantStatus.Idle,
+                            lastResponseText = cancelled
+                        )
+                    }
+                    if (currentState.settings.autoSpeakResponses) {
+                        textToSpeechManager.speak(cancelled, language)
+                    }
+                    scheduleSilentFollowUpIfTtsDisabled(currentState.settings.autoSpeakResponses)
+                    return
+                }
+                null -> Unit
+            }
+        }
+
+        // Hands-free voice selection for multiple contacts
+        currentState.contactSelectionState?.let { selection ->
+            val chosen = CommandProcessor.parseContactSelectionChoice(cleanText, selection.matches)
+            val phone = chosen?.phoneNumbers?.firstOrNull()?.number
+            if (chosen != null && !phone.isNullOrBlank()) {
+                onContactNumberSelected(chosen.displayName, phone)
+                return
+            }
+        }
+
+        if (CommandProcessor.isStopSessionCommand(cleanText)) {
+            handsFreeSessionActive = false
+            val bye = pick(language, "Okay.", "ठीक है।")
+            _uiState.update {
+                it.copy(
+                    status = AssistantStatus.Idle,
+                    lastResponseText = bye
+                )
+            }
+            if (currentState.settings.autoSpeakResponses) {
+                textToSpeechManager.speak(bye, language)
+            }
+            return
+        }
+
+        if (wakeCheck.matched && wakeCheck.trailingCommand.isBlank()) {
+            handsFreeSessionActive = hasRecordAudioCached
+            if (hasRecordAudioCached) {
+                startListening(hasRecordAudioPermission = true)
+            } else {
+                val ack = pick(language, "Listening.", "हाँ, बोलो।")
+                _uiState.update { it.copy(status = AssistantStatus.Idle, lastResponseText = ack) }
+                if (currentState.settings.autoSpeakResponses) {
+                    textToSpeechManager.speak(ack, language)
+                }
+            }
+            return
+        }
 
         viewModelScope.launch {
             _uiState.update {
@@ -234,6 +535,7 @@ class VoiceAssistantViewModel @Inject constructor(
 
         when (result) {
             is CommandExecutionResult.SpokenResponse -> {
+                launchedExternalActivity = result.launchIntent != null
                 historyRepository.addEntry(
                     query = queryText,
                     response = result.message,
@@ -255,13 +557,20 @@ class VoiceAssistantViewModel @Inject constructor(
                 result.launchIntent?.let { intent ->
                     _events.tryEmit(AssistantUiEvent.LaunchActivity(intent))
                 }
+                scheduleSilentFollowUpIfTtsDisabled(autoSpeak)
             }
 
             is CommandExecutionResult.NeedsContactSelection -> {
+                launchedExternalActivity = false
+                val voiceChoices = result.matches
+                    .take(3)
+                    .mapIndexed { index, contact -> "${index + 1} ${contact.displayName}" }
+                    .joinToString(", ")
+                val prompt = "${result.promptMessage} $voiceChoices"
                 _uiState.update {
                     it.copy(
                         status = AssistantStatus.Idle,
-                        lastResponseText = result.promptMessage,
+                        lastResponseText = prompt,
                         contactSelectionState = ContactSelectionUiState(
                             query = result.query,
                             matches = result.matches
@@ -269,22 +578,28 @@ class VoiceAssistantViewModel @Inject constructor(
                     )
                 }
                 if (autoSpeak) {
-                    textToSpeechManager.speak(result.promptMessage, language)
+                    textToSpeechManager.speak(prompt, language)
                 }
+                scheduleSilentFollowUpIfTtsDisabled(autoSpeak)
             }
 
             is CommandExecutionResult.NeedsCallConfirmation -> {
+                launchedExternalActivity = false
+                val prompt = "${result.promptMessage} ${
+                    pick(language, "Yes or No?", "हाँ या ना?")
+                }"
                 _uiState.update {
                     it.copy(
                         status = AssistantStatus.Idle,
-                        lastResponseText = result.promptMessage,
+                        lastResponseText = prompt,
                         pendingCallRequest = result.request,
                         contactSelectionState = null
                     )
                 }
                 if (autoSpeak) {
-                    textToSpeechManager.speak(result.promptMessage, language)
+                    textToSpeechManager.speak(prompt, language)
                 }
+                scheduleSilentFollowUpIfTtsDisabled(autoSpeak)
             }
 
             is CommandExecutionResult.NeedsPermission -> {
@@ -343,13 +658,24 @@ class VoiceAssistantViewModel @Inject constructor(
         }
     }
 
+    private fun scheduleSilentFollowUpIfTtsDisabled(autoSpeak: Boolean) {
+        if (autoSpeak && _uiState.value.isTtsAvailable) return
+        if (!handsFreeSessionActive || launchedExternalActivity || wakeWordCoordinator.isNainaSleeping.value || !hasRecordAudioCached) return
+        viewModelScope.launch {
+            delay(260L)
+            if (handsFreeSessionActive && !launchedExternalActivity && !wakeWordCoordinator.isNainaSleeping.value) {
+                startListening(hasRecordAudioPermission = true)
+            }
+        }
+    }
+
     fun onContactNumberSelected(displayName: String, phoneNumber: String) {
         val language = _uiState.value.settings.preferredLanguage
         val hasCallPermission = offlineCommandRepository.hasCallPhonePermission()
         val prompt = pick(
             language,
-            "Call $displayName at $phoneNumber?",
-            "क्या $displayName को $phoneNumber पर कॉल करें?"
+            "Call $displayName? Yes or No?",
+            "$displayName को कॉल करूँ? हाँ या ना?"
         )
         _uiState.update {
             it.copy(
@@ -362,6 +688,11 @@ class VoiceAssistantViewModel @Inject constructor(
                 lastResponseText = prompt
             )
         }
+        val autoSpeak = _uiState.value.settings.autoSpeakResponses
+        if (autoSpeak) {
+            textToSpeechManager.speak(prompt, language)
+        }
+        scheduleSilentFollowUpIfTtsDisabled(autoSpeak)
     }
 
     fun onConfirmCall(forceDialerFallback: Boolean = false) {
@@ -377,9 +708,9 @@ class VoiceAssistantViewModel @Inject constructor(
         )
         val targetLabel = request.displayName ?: request.phoneNumber
         val spoken = if (useDirectCall) {
-            pick(language, "Calling $targetLabel.", "$targetLabel को कॉल कर रहा हूँ।")
+            pick(language, "Calling $targetLabel.", "$targetLabel को कॉल कर रही हूँ।")
         } else {
-            pick(language, "Opening dialer for $targetLabel.", "$targetLabel के लिए डायलर खोल रहा हूँ।")
+            pick(language, "Opening dialer.", "डायलर खोल रही हूँ।")
         }
 
         historyRepository.addEntry(
@@ -388,6 +719,8 @@ class VoiceAssistantViewModel @Inject constructor(
             isOffline = true
         )
 
+        handsFreeSessionActive = false
+        launchedExternalActivity = true
         _uiState.update {
             it.copy(
                 pendingCallRequest = null,
@@ -415,6 +748,26 @@ class VoiceAssistantViewModel @Inject constructor(
         )
     }
 
+    fun answerIncomingCall() {
+        val language = _uiState.value.settings.preferredLanguage
+        handsFreeSessionActive = false
+        val result = offlineCommandRepository.answerIncomingCall(language)
+        if (result !is CommandExecutionResult.NeedsPermission) {
+            wakeWordCoordinator.setIncomingCallRinging(false)
+        }
+        applyExecutionResult("Answer call", language, result)
+    }
+
+    fun rejectIncomingCall() {
+        val language = _uiState.value.settings.preferredLanguage
+        handsFreeSessionActive = false
+        val result = offlineCommandRepository.rejectIncomingCall(language)
+        if (result !is CommandExecutionResult.NeedsPermission) {
+            wakeWordCoordinator.setIncomingCallRinging(false)
+        }
+        applyExecutionResult("Reject call", language, result)
+    }
+
     fun onPermissionGrantedCallback(permission: String) {
         when (permission) {
             Manifest.permission.CALL_PHONE -> {
@@ -422,6 +775,11 @@ class VoiceAssistantViewModel @Inject constructor(
                     current.copy(
                         pendingCallRequest = current.pendingCallRequest?.copy(hasCallPermission = true)
                     )
+                }
+            }
+            Manifest.permission.ANSWER_PHONE_CALLS -> {
+                if (wakeWordCoordinator.isIncomingCallRinging.value) {
+                    answerIncomingCall()
                 }
             }
             Manifest.permission.READ_CONTACTS -> {
@@ -453,6 +811,10 @@ class VoiceAssistantViewModel @Inject constructor(
     }
 
     fun toggleWakeWord() {
+        if (wakeWordCoordinator.isNainaSleeping.value) {
+            wakeWordCoordinator.setNainaSleeping(false)
+            return
+        }
         viewModelScope.launch {
             settingsRepository.setWakeWordEnabled(!_uiState.value.settings.wakeWordEnabled)
         }
