@@ -464,14 +464,14 @@ export const CommandProcessor = {
     const callIntent = parseCallIntent(text, lower);
     if (callIntent) return callIntent;
 
-    const webSearchIntent = parseWebSearchIntent(text, lower);
-    if (webSearchIntent) return webSearchIntent;
-
     const openUrlIntent = parseOpenUrlIntent(text, lower);
     if (openUrlIntent) return openUrlIntent;
 
     const openAppIntent = parseOpenAppIntent(text);
     if (openAppIntent) return openAppIntent;
+
+    const webSearchIntent = parseWebSearchIntent(text, lower);
+    if (webSearchIntent) return webSearchIntent;
 
     return { type: 'AskAI', prompt: text, requiresInternet: true };
   },

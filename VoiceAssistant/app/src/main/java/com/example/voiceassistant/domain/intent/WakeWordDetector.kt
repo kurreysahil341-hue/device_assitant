@@ -8,12 +8,12 @@ data class WakeWordMatch(
 object WakeWordDetector {
 
     private val wakeWordRegex = Regex(
-        pattern = "(?:^|\\s)(?:hey|he|hai|hay|hi|hii|a|ok|okay|हे|ऐ|है|ए|हाय|ओके)\\s*,?\\s*(?:naina|nena|nainaa|nina|neena|nyna|nana|नैना|नयना|नेना|नीना)\\b[,.:!?।\\s]*(.*)$",
+        pattern = "(?:^|\\s)(?:hey|he|hai|hay|hi|hii|a|ok|okay|हे|ऐ|है|ए|हाय|ओके)\\s*,?\\s*(?:naina|nena|nainaa|nina|neena|nyna|nana|नैना|नयना|नेना|नीना)(?=$|[\\s,.:!?।])[,.:!?।\\s]*(.*)$",
         option = RegexOption.IGNORE_CASE
     )
 
     private val standaloneWakeRegex = Regex(
-        pattern = "^(?:हे\\s*,?\\s*(?:नैना|नेना|नीना)|ऐ\\s*,?\\s*(?:नैना|नेना|नीना)|है\\s*,?\\s*नैना|naina|nena|nainaa|नैना|नयना|नेना|नीना)\\b[,.:!?।\\s]*(.*)$",
+        pattern = "^(?:हे\\s*,?\\s*(?:नैना|नेना|नीना)|ऐ\\s*,?\\s*(?:नैना|नेना|नीना)|है\\s*,?\\s*नैना|naina|nena|nainaa|नैना|नयना|नेना|नीना)(?=$|[\\s,.:!?।])[,.:!?।\\s]*(.*)$",
         option = RegexOption.IGNORE_CASE
     )
 

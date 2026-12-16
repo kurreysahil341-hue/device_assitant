@@ -70,14 +70,14 @@ class CommandProcessor @Inject constructor() {
         // 3. Calling commands (English + Hindi + Hinglish)
         parseCallIntent(text, lower)?.let { return it }
 
-        // 4. Web search intents (Google, YouTube, Maps)
-        parseWebSearchIntent(text, lower)?.let { return it }
-
-        // 5. Direct URL / website opening
+        // 4. Direct URL / website opening
         parseOpenUrlIntent(text, lower)?.let { return it }
 
-        // 6. Camera / Settings / Files shortcuts & general app launch
+        // 5. Camera / Settings / Files shortcuts & general app launch (before generic web search)
         parseOpenAppIntent(text, lower)?.let { return it }
+
+        // 6. Web search intents (Google, YouTube, Maps)
+        parseWebSearchIntent(text, lower)?.let { return it }
 
         // 7. General question or conversational query -> Online AI
         return CommandIntent.AskAI(text)
