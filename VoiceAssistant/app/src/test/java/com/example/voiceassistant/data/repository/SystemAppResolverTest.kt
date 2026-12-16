@@ -2,6 +2,7 @@ package com.example.voiceassistant.data.repository
 
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import com.example.voiceassistant.domain.model.SystemAppTarget
@@ -38,22 +39,29 @@ class SystemAppResolverTest {
                 packageName = "com.android.dialer"
                 name = "com.android.dialer.DialtactsActivity"
                 exported = true
+                applicationInfo = ApplicationInfo().apply {
+                    packageName = "com.android.dialer"
+                }
             }
         }
 
         every { packageManager.resolveActivity(any<Intent>(), any<Int>()) } returns resolveInfo
+        every { packageManager.resolveActivity(any<Intent>(), any<PackageManager.ResolveInfoFlags>()) } returns resolveInfo
         assertTrue(resolver.isResolvable(intent))
 
         every { packageManager.resolveActivity(any<Intent>(), any<Int>()) } returns null
+        every { packageManager.resolveActivity(any<Intent>(), any<PackageManager.ResolveInfoFlags>()) } returns null
         assertFalse(resolver.isResolvable(intent))
 
         every { packageManager.resolveActivity(any<Intent>(), any<Int>()) } throws NullPointerException("mock pm error")
+        every { packageManager.resolveActivity(any<Intent>(), any<PackageManager.ResolveInfoFlags>()) } throws NullPointerException("mock pm error")
         assertFalse(resolver.isResolvable(intent))
     }
 
     @Test
     fun `resolveAppLaunchIntent falls back cleanly when PackageManager throws or returns null`() {
         every { packageManager.resolveActivity(any<Intent>(), any<Int>()) } returns null
+        every { packageManager.resolveActivity(any<Intent>(), any<PackageManager.ResolveInfoFlags>()) } returns null
         every { packageManager.getLaunchIntentForPackage(any()) } returns null
         every { packageManager.queryIntentActivities(any<Intent>(), any<Int>()) } returns emptyList()
 
