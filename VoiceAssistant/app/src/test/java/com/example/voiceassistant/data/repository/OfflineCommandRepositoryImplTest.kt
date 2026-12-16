@@ -83,4 +83,27 @@ class OfflineCommandRepositoryImplTest {
         assertEquals(Intent.ACTION_VIEW, urlIntent.action)
         assertEquals("https://developer.android.com", urlIntent.dataString)
     }
+
+    @Test
+    fun `executeWebIntent returns Failure safely when no browser resolves intent`() {
+        every { resolver.isResolvable(any()) } returns false
+
+        val result = repository.executeWebIntent(
+            CommandIntent.WebSearch("android", WebSearchEngine.GOOGLE),
+            AssistantLanguage.ENGLISH
+        )
+
+        assertTrue(result is CommandExecutionResult.Failure)
+    }
+
+    @Test
+    fun `getTimeDate returns offline SpokenResponse without network`() {
+        val enResult = repository.getTimeDate(AssistantLanguage.ENGLISH)
+        val hiResult = repository.getTimeDate(AssistantLanguage.HINDI)
+
+        assertTrue(enResult is CommandExecutionResult.SpokenResponse)
+        assertTrue((enResult as CommandExecutionResult.SpokenResponse).isOffline)
+        assertTrue(hiResult is CommandExecutionResult.SpokenResponse)
+        assertTrue((hiResult as CommandExecutionResult.SpokenResponse).isOffline)
+    }
 }

@@ -22,6 +22,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import kotlinx.serialization.json.Json
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 class OnlineAIRepositoryImplTest {
 
@@ -99,5 +101,35 @@ class OnlineAIRepositoryImplTest {
         assertEquals("Hello from secure AI", (result as OnlineAIResult.Success).reply)
         assertEquals("Bearer secret-token-123", requestSlot.captured.header("Authorization"))
         assertEquals("https", requestSlot.captured.url.scheme)
+    }
+
+    @Test
+    fun `handles UnknownHostException gracefully without crashing offline tests`() = runTest {
+        val mockCall = mockk<Call>()
+        every { okHttpClient.newCall(any()) } returns mockCall
+        every { mockCall.execute() } throws UnknownHostException("Unable to resolve host")
+
+        val result = repository.askAssistant(
+            query = "Hello",
+            language = AssistantLanguage.ENGLISH,
+            backendUrl = "https://secure.example.com/ai"
+        )
+
+        assertTrue(result is OnlineAIResult.Failure)
+    }
+
+    @Test
+    fun `handles SocketTimeoutException gracefully`() = runTest {
+        val mockCall = mockk<Call>()
+        every { okHttpClient.newCall(any()) } returns mockCall
+        every { mockCall.execute() } throws SocketTimeoutException("timeout")
+
+        val result = repository.askAssistant(
+            query = "Hello",
+            language = AssistantLanguage.HINDI,
+            backendUrl = "https://secure.example.com/ai"
+        )
+
+        assertTrue(result is OnlineAIResult.Failure)
     }
 }
