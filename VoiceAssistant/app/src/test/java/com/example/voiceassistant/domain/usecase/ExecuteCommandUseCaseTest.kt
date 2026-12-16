@@ -160,4 +160,17 @@ class ExecuteCommandUseCaseTest {
         assertTrue(rejectResult is CommandExecutionResult.SpokenResponse)
         assertEquals("Call rejected.", (rejectResult as CommandExecutionResult.SpokenResponse).message)
     }
+
+    @Test
+    fun `offline time and date query routes to offline repository without network`() = runTest {
+        networkStateFlow.value = NetworkState(isConnected = false, hasInternet = false)
+        every { offlineCommandRepository.getTimeDate(AssistantLanguage.ENGLISH) } returns
+            CommandExecutionResult.SpokenResponse("It's 7:30 PM, Tue 15 Dec.", isOffline = true)
+
+        val (_, result) = useCase("time kya hua")
+
+        assertTrue(result is CommandExecutionResult.SpokenResponse)
+        assertTrue((result as CommandExecutionResult.SpokenResponse).isOffline)
+        coVerify(exactly = 0) { onlineAIRepository.askAssistant(any(), any(), any()) }
+    }
 }

@@ -384,6 +384,29 @@ export const OfflineCommandRepository = {
     };
   },
 
+  getTimeDate(language: AssistantLanguage): CommandExecutionResult {
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString('en-IN', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+    const enDateStr = now.toLocaleDateString('en-IN', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    });
+    const hiDateStr = now.toLocaleDateString('hi-IN', {
+      day: 'numeric',
+      month: 'long',
+    });
+    return {
+      type: 'SpokenResponse',
+      message: pick(language, `It's ${timeStr}, ${enDateStr}.`, `अभी ${timeStr} बजे हैं, ${hiDateStr}।`),
+      isOffline: true,
+    };
+  },
+
   buildTelUri(phoneNumber: string): string {
     const normalized = PhoneNumberValidator.normalize(phoneNumber);
     return `tel:${encodeURIComponent(normalized)}`;

@@ -25,6 +25,8 @@ interface OfflineCommandRepository {
         language: AssistantLanguage
     ): CommandExecutionResult
 
+    fun getTimeDate(language: AssistantLanguage): CommandExecutionResult
+
     fun buildCallIntent(
         phoneNumber: String,
         useDirectCall: Boolean

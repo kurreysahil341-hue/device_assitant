@@ -35,35 +35,137 @@ function isNetworkStatusQuery(lower: string): boolean {
   return triggers.some((t) => lower.includes(t));
 }
 
+function isTimeDateQuery(lower: string): boolean {
+  const clean = lower.replace(/[.,!?।]+$/g, '').trim();
+  const exactTriggers = [
+    'time',
+    'date',
+    'time and date',
+    'date and time',
+    'समय',
+    'तारीख',
+    'टाइम',
+    'समय और तारीख',
+  ];
+  if (exactTriggers.includes(clean)) return true;
+
+  const phraseTriggers = [
+    'what time',
+    'what is the time',
+    "what's the time",
+    'current time',
+    'tell me the time',
+    'tell me time',
+    'time please',
+    'today date',
+    "today's date",
+    'todays date',
+    'what is the date',
+    "what's the date",
+    "what is today's date",
+    'current date',
+    'time kya',
+    'kya time',
+    'kitne baje',
+    'kitna baja',
+    'samay kya',
+    'aaj ki tarikh',
+    'aaj kya tarikh',
+    'aaj kaun si tarikh',
+    'tarikh kya',
+    'aaj ka din',
+    'समय क्या',
+    'कितने बजे',
+    'कितना बजा',
+    'टाइम क्या',
+    'क्या टाइम',
+    'आज की तारीख',
+    'आज क्या तारीख',
+    'तारीख क्या',
+  ];
+  return phraseTriggers.some((t) => clean.includes(t));
+}
+
+function stripPolitePrefix(text: string): string {
+  const polite = ['please ', 'plz ', 'kindly ', 'zara ', 'जरा ', 'कृपया '];
+  const current = text.trim();
+  const lower = current.toLowerCase();
+  for (const p of polite) {
+    if (lower.startsWith(p)) {
+      return current.slice(p.length).trim();
+    }
+  }
+  return current;
+}
+
 function parseCallIntent(original: string, lower: string): CommandIntent | null {
-  const englishPrefixes = ['call ', 'dial ', 'phone ', 'make a call to ', 'ring '];
+  const candidate = stripPolitePrefix(original);
+  const candidateLower = candidate.toLowerCase();
+
+  const englishPrefixes = [
+    'make a call to ',
+    'call lagao ',
+    'phone lagao ',
+    'call karo ',
+    'phone karo ',
+    'call ',
+    'dial ',
+    'phone ',
+    'ring ',
+  ];
   const hindiSuffixes = [
+    ' को कॉल कर दो',
+    ' को कॉल लगा दो',
     ' को कॉल करो',
     ' को कॉल लगाओ',
+    ' को कॉल कर',
+    ' को कॉल',
+    ' को फोन कर दो',
+    ' को फोन लगा दो',
     ' को फोन करो',
     ' को फोन लगाओ',
+    ' को फोन कर',
+    ' को फोन',
+    ' पर कॉल कर दो',
     ' पर कॉल करो',
+    ' ko call kar do',
+    ' ko call laga do',
     ' ko call karo',
     ' ko call lagao',
+    ' ko call kar',
+    ' ko call',
+    ' ko phone kar do',
     ' ko phone karo',
     ' ko phone lagao',
+    ' ko phone kar',
+    ' ko phone',
     ' par call karo',
   ];
-  const hindiPrefixes = ['कॉल ', 'फ़ोन ', 'फोन ', 'डायल '];
+  const hindiPrefixes = [
+    'कॉल लगाओ ',
+    'फोन लगाओ ',
+    'फ़ोन लगाओ ',
+    'कॉल करो ',
+    'फोन करो ',
+    'कॉल ',
+    'फ़ोन ',
+    'फोन ',
+    'डायल ',
+  ];
 
   let target: string | null = null;
 
   for (const prefix of englishPrefixes) {
-    if (lower.startsWith(prefix)) {
-      target = original.slice(prefix.length).trim();
+    if (candidateLower.startsWith(prefix)) {
+      target = candidate.slice(prefix.length).trim();
       break;
     }
   }
 
   if (target === null) {
     for (const prefix of hindiPrefixes) {
-      if (lower.startsWith(prefix)) {
-        target = original.slice(prefix.length).trim();
+      if (candidateLower.startsWith(prefix)) {
+        target = candidate.slice(prefix.length).trim();
         break;
       }
     }
@@ -71,8 +173,8 @@ function parseCallIntent(original: string, lower: string): CommandIntent | null 
 
   if (target === null) {
     for (const suffix of hindiSuffixes) {
-      if (lower.endsWith(suffix)) {
-        target = original.slice(0, original.length - suffix.length).trim();
+      if (candidateLower.endsWith(suffix)) {
+        target = candidate.slice(0, candidate.length - suffix.length).trim();
         break;
       }
     }
@@ -92,6 +194,7 @@ function parseCallIntent(original: string, lower: string): CommandIntent | null 
   const cleanedTarget = target
     .replace(/^to\s+/i, '')
     .replace(/\s+please$/i, '')
+    .replace(/\s+(?:ko|को)$/i, '')
     .trim();
 
   const extractedNumber = PhoneNumberValidator.extractPhoneNumber(cleanedTarget);
@@ -198,21 +301,62 @@ function parseOpenUrlIntent(original: string, lower: string): CommandIntent | nu
   };
 }
 
-function parseOpenAppIntent(original: string, lower: string): CommandIntent | null {
-  const prefixes = ['open ', 'launch ', 'start ', 'run '];
-  const hindiSuffixes = [' खोलो', ' चलाओ', ' ऑन करो', ' kholo', ' chalao', ' open karo'];
+function parseOpenAppIntent(original: string): CommandIntent | null {
+  const candidate = stripPolitePrefix(original);
+  const candidateLower = candidate.toLowerCase();
+
+  const prefixes = [
+    'open ',
+    'launch ',
+    'start ',
+    'run ',
+    'chalu karo ',
+    'kholo ',
+    'khol do ',
+    'खोलो ',
+    'चालू करो ',
+  ];
+  const hindiSuffixes = [
+    ' को खोल दो',
+    ' को खोलो',
+    ' खोल दो',
+    ' खोलो',
+    ' खोले',
+    ' चालू कर दो',
+    ' चालू करो',
+    ' चालू कर',
+    ' चला दो',
+    ' चलाओ',
+    ' ऑन कर दो',
+    ' ऑन करो',
+    ' ओपन करो',
+    ' ko khol do',
+    ' ko kholo',
+    ' khol do',
+    ' kholo',
+    ' khol',
+    ' chalu kar do',
+    ' chalu karo',
+    ' chalu kar',
+    ' chala do',
+    ' chalao',
+    ' open kar do',
+    ' open karo',
+    ' on kar do',
+    ' on karo',
+  ];
 
   let appQuery: string | null = null;
   for (const prefix of prefixes) {
-    if (lower.startsWith(prefix)) {
-      appQuery = original.slice(prefix.length).trim();
+    if (candidateLower.startsWith(prefix)) {
+      appQuery = candidate.slice(prefix.length).trim();
       break;
     }
   }
   if (appQuery === null) {
     for (const suffix of hindiSuffixes) {
-      if (lower.endsWith(suffix)) {
-        appQuery = original.slice(0, original.length - suffix.length).trim();
+      if (candidateLower.endsWith(suffix)) {
+        appQuery = candidate.slice(0, candidate.length - suffix.length).trim();
         break;
       }
     }
@@ -221,7 +365,8 @@ function parseOpenAppIntent(original: string, lower: string): CommandIntent | nu
 
   const cleaned = appQuery
     .replace(/^the\s+/i, '')
-    .replace(/\s+app$/i, '')
+    .replace(/\s+(?:app|ऐप)$/i, '')
+    .replace(/\s+(?:ko|को)$/i, '')
     .trim();
   if (!cleaned) return null;
 
@@ -257,6 +402,10 @@ export const CommandProcessor = {
 
     if (isNetworkStatusQuery(lower)) {
       return { type: 'CheckNetworkStatus', requiresInternet: false };
+    }
+
+    if (isTimeDateQuery(lower)) {
+      return { type: 'GetTimeDate', requiresInternet: false };
     }
 
     const answerClean = lower.replace(/[.,!?।]+$/g, '').trim();
@@ -321,7 +470,7 @@ export const CommandProcessor = {
     const openUrlIntent = parseOpenUrlIntent(text, lower);
     if (openUrlIntent) return openUrlIntent;
 
-    const openAppIntent = parseOpenAppIntent(text, lower);
+    const openAppIntent = parseOpenAppIntent(text);
     if (openAppIntent) return openAppIntent;
 
     return { type: 'AskAI', prompt: text, requiresInternet: true };
@@ -380,12 +529,16 @@ export const CommandProcessor = {
       'nahi',
       'na',
       'mat',
+      'mat kar',
       'mat karo',
+      'rehne de',
       'ना',
       'नहीं',
       'रद्द',
       'रद्द करो',
+      'मत कर',
       'मत करो',
+      'रहने दे',
     ];
 
     if (noWords.some((w) => clean === w || clean.includes(w))) return 'NO';

@@ -1,6 +1,8 @@
 package com.example.voiceassistant.data.speech
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.example.voiceassistant.domain.model.AssistantLanguage
@@ -17,6 +19,7 @@ import javax.inject.Singleton
 class TextToSpeechManager @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
 
     private val _isReady = MutableStateFlow(false)
@@ -27,6 +30,10 @@ class TextToSpeechManager @Inject constructor(
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
+
+    private val safetyReleaseRunnable = Runnable {
+        _isSpeaking.value = false
+    }
 
     init {
         initialize()
@@ -57,25 +64,29 @@ class TextToSpeechManager @Inject constructor(
             }
 
             override fun onDone(utteranceId: String?) {
+                mainHandler.removeCallbacks(safetyReleaseRunnable)
                 _isSpeaking.value = false
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
+                mainHandler.removeCallbacks(safetyReleaseRunnable)
                 _isSpeaking.value = false
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
+                mainHandler.removeCallbacks(safetyReleaseRunnable)
                 _isSpeaking.value = false
             }
         })
     }
 
-    fun speak(text: String, language: AssistantLanguage) {
+    fun speak(text: String, language: AssistantLanguage): Boolean {
+        mainHandler.removeCallbacks(safetyReleaseRunnable)
         val engine = tts
         if (engine == null || !_isReady.value || text.isBlank()) {
             _isSpeaking.value = false
-            return
+            return false
         }
 
         val targetLocale = language.locale
@@ -91,10 +102,16 @@ class TextToSpeechManager @Inject constructor(
         val speakStatus = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         if (speakStatus == TextToSpeech.ERROR) {
             _isSpeaking.value = false
+            return false
         }
+
+        val estimatedMs = (text.length * 85L + 1800L).coerceIn(2500L, 9000L)
+        mainHandler.postDelayed(safetyReleaseRunnable, estimatedMs)
+        return true
     }
 
     fun stop() {
+        mainHandler.removeCallbacks(safetyReleaseRunnable)
         try {
             tts?.stop()
         } catch (_: Exception) {
@@ -104,6 +121,7 @@ class TextToSpeechManager @Inject constructor(
     }
 
     fun shutdown() {
+        mainHandler.removeCallbacks(safetyReleaseRunnable)
         try {
             tts?.stop()
             tts?.shutdown()

@@ -65,6 +65,8 @@ class ExecuteCommandUseCase @Inject constructor(
                 language = language
             )
 
+            CommandIntent.GetTimeDate -> offlineCommandRepository.getTimeDate(language)
+
             is CommandIntent.WebSearch,
             is CommandIntent.OpenUrl -> {
                 if (networkState.isOffline) {

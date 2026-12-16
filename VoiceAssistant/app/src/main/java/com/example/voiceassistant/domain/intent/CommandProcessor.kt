@@ -58,6 +58,11 @@ class CommandProcessor @Inject constructor() {
             return CommandIntent.CheckNetworkStatus
         }
 
+        // 1b. Offline local time / date check
+        if (isTimeDateQuery(lower)) {
+            return CommandIntent.GetTimeDate
+        }
+
         // 2. Incoming call pickup / reject voice commands
         parseAnswerCallIntent(lower)?.let { return it }
         parseRejectCallIntent(lower)?.let { return it }
@@ -124,35 +129,93 @@ class CommandProcessor @Inject constructor() {
         return triggers.any { lower.contains(it) }
     }
 
+    private fun isTimeDateQuery(lower: String): Boolean {
+        val clean = lower.trimEnd('.', ',', '!', '?', '।').trim()
+        val exactTriggers = setOf(
+            "time", "date", "time and date", "date and time",
+            "समय", "तारीख", "टाइम", "समय और तारीख"
+        )
+        if (clean in exactTriggers) return true
+
+        val phraseTriggers = listOf(
+            "what time", "what is the time", "what's the time", "current time",
+            "tell me the time", "tell me time", "time please",
+            "today date", "today's date", "todays date", "what is the date",
+            "what's the date", "what is today's date", "current date",
+            "time kya", "kya time", "kitne baje", "kitna baja", "samay kya",
+            "aaj ki tarikh", "aaj kya tarikh", "aaj kaun si tarikh", "tarikh kya", "aaj ka din",
+            "समय क्या", "कितने बजे", "कितना बजा", "टाइम क्या", "क्या टाइम",
+            "आज की तारीख", "आज क्या तारीख", "तारीख क्या"
+        )
+        return phraseTriggers.any { clean.contains(it) }
+    }
+
+    private fun stripPolitePrefix(text: String): String {
+        val polite = listOf("please ", "plz ", "kindly ", "zara ", "जरा ", "कृपया ")
+        var current = text.trim()
+        for (p in polite) {
+            if (current.lowercase().startsWith(p)) {
+                current = current.substring(p.length).trim()
+                break
+            }
+        }
+        return current
+    }
+
     private fun parseCallIntent(original: String, lower: String): CommandIntent.CallContact? {
-        val englishPrefixes = listOf("call ", "dial ", "phone ", "make a call to ", "ring ")
+        val candidate = stripPolitePrefix(original)
+        val candidateLower = candidate.lowercase()
+
+        val englishPrefixes = listOf(
+            "make a call to ", "call lagao ", "phone lagao ", "call karo ", "phone karo ",
+            "call ", "dial ", "phone ", "ring "
+        )
         val hindiSuffixes = listOf(
+            " को कॉल कर दो",
+            " को कॉल लगा दो",
             " को कॉल करो",
             " को कॉल लगाओ",
+            " को कॉल कर",
+            " को कॉल",
+            " को फोन कर दो",
+            " को फोन लगा दो",
             " को फोन करो",
             " को फोन लगाओ",
+            " को फोन कर",
+            " को फोन",
+            " पर कॉल कर दो",
             " पर कॉल करो",
+            " ko call kar do",
+            " ko call laga do",
             " ko call karo",
             " ko call lagao",
+            " ko call kar",
+            " ko call",
+            " ko phone kar do",
             " ko phone karo",
             " ko phone lagao",
+            " ko phone kar",
+            " ko phone",
             " par call karo"
         )
-        val hindiPrefixes = listOf("कॉल ", "फ़ोन ", "फोन ", "डायल ")
+        val hindiPrefixes = listOf(
+            "कॉल लगाओ ", "फोन लगाओ ", "फ़ोन लगाओ ", "कॉल करो ", "फोन करो ",
+            "कॉल ", "फ़ोन ", "फोन ", "डायल "
+        )
 
         var target: String? = null
 
         for (prefix in englishPrefixes) {
-            if (lower.startsWith(prefix)) {
-                target = original.substring(prefix.length).trim()
+            if (candidateLower.startsWith(prefix)) {
+                target = candidate.substring(prefix.length).trim()
                 break
             }
         }
 
         if (target == null) {
             for (prefix in hindiPrefixes) {
-                if (lower.startsWith(prefix)) {
-                    target = original.substring(prefix.length).trim()
+                if (candidateLower.startsWith(prefix)) {
+                    target = candidate.substring(prefix.length).trim()
                     break
                 }
             }
@@ -160,8 +223,8 @@ class CommandProcessor @Inject constructor() {
 
         if (target == null) {
             for (suffix in hindiSuffixes) {
-                if (lower.endsWith(suffix)) {
-                    target = original.substring(0, original.length - suffix.length).trim()
+                if (candidateLower.endsWith(suffix)) {
+                    target = candidate.substring(0, candidate.length - suffix.length).trim()
                     break
                 }
             }
@@ -173,10 +236,15 @@ class CommandProcessor @Inject constructor() {
 
         if (target == null) return null
 
-        val cleanedTarget = target
+        var cleanedTarget = target
             .removePrefix("to ")
             .removeSuffix(" please")
             .trim()
+        if (cleanedTarget.lowercase().endsWith(" ko")) {
+            cleanedTarget = cleanedTarget.dropLast(3).trim()
+        } else if (cleanedTarget.endsWith(" को")) {
+            cleanedTarget = cleanedTarget.dropLast(3).trim()
+        }
 
         val extractedNumber = PhoneNumberValidator.extractPhoneNumber(cleanedTarget)
         val hasLetters = cleanedTarget.any { it.isLetter() }
@@ -263,30 +331,50 @@ class CommandProcessor @Inject constructor() {
     }
 
     private fun parseOpenAppIntent(original: String, lower: String): CommandIntent? {
-        val prefixes = listOf("open ", "launch ", "start ", "run ")
-        val hindiSuffixes = listOf(" खोलो", " चलाओ", " ऑन करो", " kholo", " chalao", " open karo")
+        val candidate = stripPolitePrefix(original)
+        val candidateLower = candidate.lowercase()
+
+        val prefixes = listOf(
+            "open ", "launch ", "start ", "run ",
+            "chalu karo ", "kholo ", "khol do ", "खोलो ", "चालू करो "
+        )
+        val hindiSuffixes = listOf(
+            " को खोल दो", " को खोलो", " खोल दो", " खोलो", " खोले",
+            " चालू कर दो", " चालू करो", " चालू कर", " चला दो", " चलाओ",
+            " ऑन कर दो", " ऑन करो", " ओपन करो",
+            " ko khol do", " ko kholo", " khol do", " kholo", " khol",
+            " chalu kar do", " chalu karo", " chalu kar",
+            " chala do", " chalao", " open kar do", " open karo",
+            " on kar do", " on karo"
+        )
 
         var appQuery: String? = null
         for (prefix in prefixes) {
-            if (lower.startsWith(prefix)) {
-                appQuery = original.substring(prefix.length).trim()
+            if (candidateLower.startsWith(prefix)) {
+                appQuery = candidate.substring(prefix.length).trim()
                 break
             }
         }
         if (appQuery == null) {
             for (suffix in hindiSuffixes) {
-                if (lower.endsWith(suffix)) {
-                    appQuery = original.substring(0, original.length - suffix.length).trim()
+                if (candidateLower.endsWith(suffix)) {
+                    appQuery = candidate.substring(0, candidate.length - suffix.length).trim()
                     break
                 }
             }
         }
         if (appQuery == null) return null
 
-        val cleaned = appQuery
+        var cleaned = appQuery
             .removePrefix("the ")
             .removeSuffix(" app")
+            .removeSuffix(" ऐप")
             .trim()
+        if (cleaned.lowercase().endsWith(" ko")) {
+            cleaned = cleaned.dropLast(3).trim()
+        } else if (cleaned.endsWith(" को")) {
+            cleaned = cleaned.dropLast(3).trim()
+        }
         if (cleaned.isBlank()) return null
 
         val target = SystemAppTarget.fromQuery(cleaned)
@@ -305,8 +393,8 @@ class CommandProcessor @Inject constructor() {
 
             val noWords = listOf(
                 "no", "nope", "nah", "cancel", "stop", "dont", "don't",
-                "never mind", "nahi", "na", "mat", "mat karo",
-                "ना", "नहीं", "रद्द", "रद्द करो", "मत करो"
+                "never mind", "nahi", "na", "mat", "mat kar", "mat karo", "rehne de",
+                "ना", "नहीं", "रद्द", "रद्द करो", "मत कर", "मत करो", "रहने दे"
             )
             if (noWords.any { clean == it || clean.contains(it) }) return false
 

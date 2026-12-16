@@ -171,6 +171,10 @@ export async function executeCommand(params: {
       result = OfflineCommandRepository.checkNetworkStatus(networkState, language);
       break;
 
+    case 'GetTimeDate':
+      result = OfflineCommandRepository.getTimeDate(language);
+      break;
+
     case 'WebSearch':
     case 'OpenUrl':
       if (!networkState.hasInternet) {

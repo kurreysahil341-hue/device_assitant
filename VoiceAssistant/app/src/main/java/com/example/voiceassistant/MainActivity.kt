@@ -89,7 +89,12 @@ class MainActivity : ComponentActivity() {
                 if (granted) {
                     assistantViewModel.onPermissionGrantedCallback(permission)
                     if (permission == Manifest.permission.RECORD_AUDIO) {
-                        assistantViewModel.startListening(hasRecordAudioPermission = true)
+                        wakeWordCoordinator.playActivationChime()
+                        assistantViewModel.startHandsFreeFromWake(
+                            trailingCommand = "",
+                            hasRecordAudioPermission = true,
+                            listenDelayMs = 280L
+                        )
                     }
                 }
             }
@@ -110,12 +115,10 @@ class MainActivity : ComponentActivity() {
                 if (!event.chimePlayed && !isOffCmd) {
                     wakeWordCoordinator.playActivationChime()
                 }
-                if (event.trailingCommand.isBlank()) {
-                    delay(180L)
-                }
                 assistantViewModel.startHandsFreeFromWake(
                     trailingCommand = event.trailingCommand,
-                    hasRecordAudioPermission = hasMic
+                    hasRecordAudioPermission = hasMic,
+                    listenDelayMs = if (event.trailingCommand.isBlank()) 320L else 0L
                 )
             }
 
@@ -154,7 +157,11 @@ class MainActivity : ComponentActivity() {
                                 val hasMic = permissionViewModel.isGranted(Manifest.permission.RECORD_AUDIO)
                                 if (hasMic && uiState.status !is AssistantStatus.Listening) {
                                     wakeWordCoordinator.playActivationChime()
-                                    assistantViewModel.startHandsFreeFromWake("", true)
+                                    assistantViewModel.startHandsFreeFromWake(
+                                        trailingCommand = "",
+                                        hasRecordAudioPermission = true,
+                                        listenDelayMs = 280L
+                                    )
                                 } else {
                                     assistantViewModel.startListening(hasRecordAudioPermission = hasMic)
                                 }

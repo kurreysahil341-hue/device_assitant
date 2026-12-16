@@ -21,6 +21,9 @@ import com.example.voiceassistant.utils.BilingualTextProvider.pick
 import com.example.voiceassistant.utils.InputSanitizer
 import com.example.voiceassistant.utils.PhoneNumberValidator
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -112,6 +115,22 @@ class OfflineCommandRepositoryImpl @Inject constructor(
         language: AssistantLanguage
     ): CommandExecutionResult {
         val message = BilingualTextProvider.networkStatusMessage(language, networkState)
+        return CommandExecutionResult.SpokenResponse(
+            message = message,
+            isOffline = true
+        )
+    }
+
+    override fun getTimeDate(language: AssistantLanguage): CommandExecutionResult {
+        val now = Date()
+        val timeFmt = SimpleDateFormat("h:mm a", Locale.ENGLISH).format(now)
+        val enDateFmt = SimpleDateFormat("EEE d MMM", Locale.ENGLISH).format(now)
+        val hiDateFmt = SimpleDateFormat("d MMMM", Locale.forLanguageTag("hi-IN")).format(now)
+        val message = pick(
+            language,
+            "It's $timeFmt, $enDateFmt.",
+            "अभी $timeFmt बजे हैं, $hiDateFmt।"
+        )
         return CommandExecutionResult.SpokenResponse(
             message = message,
             isOffline = true

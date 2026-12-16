@@ -133,10 +133,14 @@ class VoiceAssistantViewModel @Inject constructor(
                             }
                         )
                     }
-                    if (autoSpeak) {
-                        textToSpeechManager.speak(prompt, lang)
+                    val spoke = autoSpeak && textToSpeechManager.speak(prompt, lang)
+                    if (!spoke) {
+                        _uiState.update {
+                            if (it.status is AssistantStatus.Speaking) it.copy(status = AssistantStatus.Idle) else it
+                        }
                     }
-                    scheduleSilentFollowUpIfTtsDisabled(autoSpeak)
+                    syncForegroundBusyFlag()
+                    scheduleFollowUpIfNoSpeechStarted(spoke)
                 }
             }
         }
@@ -190,6 +194,8 @@ class VoiceAssistantViewModel @Inject constructor(
                     )
                 }
 
+                syncForegroundBusyFlag()
+
                 if (finishedSpeaking &&
                     handsFreeSessionActive &&
                     !launchedExternalActivity &&
@@ -200,7 +206,7 @@ class VoiceAssistantViewModel @Inject constructor(
                     if (statusNow !is AssistantStatus.Listening &&
                         statusNow !is AssistantStatus.Processing
                     ) {
-                        delay(220L)
+                        delay(260L)
                         if (handsFreeSessionActive &&
                             !launchedExternalActivity &&
                             !wakeWordCoordinator.isNainaSleeping.value
@@ -226,6 +232,15 @@ class VoiceAssistantViewModel @Inject constructor(
         }
     }
 
+    private fun syncForegroundBusyFlag() {
+        val status = _uiState.value.status
+        val busy = handsFreeSessionActive ||
+            status is AssistantStatus.Listening ||
+            status is AssistantStatus.Processing ||
+            status is AssistantStatus.Speaking
+        wakeWordCoordinator.setForegroundBusy(busy)
+    }
+
     private fun observeSpeechEvents() {
         viewModelScope.launch {
             speechRecognitionManager.events.collect { event ->
@@ -234,6 +249,7 @@ class VoiceAssistantViewModel @Inject constructor(
                         _uiState.update {
                             it.copy(status = AssistantStatus.Listening(rmsDb = 0f, partialText = ""))
                         }
+                        syncForegroundBusyFlag()
                     }
 
                     is SpeechEvent.PartialResult -> {
@@ -249,7 +265,8 @@ class VoiceAssistantViewModel @Inject constructor(
                     }
 
                     is SpeechEvent.FinalResult -> {
-                        handleCommandText(event.text)
+                        val chosen = pickBestRecognizedCandidate(event.text, event.alternatives)
+                        handleCommandText(chosen)
                     }
 
                     is SpeechEvent.Error -> {
@@ -267,13 +284,31 @@ class VoiceAssistantViewModel @Inject constructor(
                                 )
                             }
                         }
+                        syncForegroundBusyFlag()
                     }
                 }
             }
         }
     }
 
-    fun startHandsFreeFromWake(trailingCommand: String, hasRecordAudioPermission: Boolean) {
+    private fun pickBestRecognizedCandidate(primary: String, alternatives: List<String>): String {
+        val all = (listOf(primary) + alternatives).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (all.size <= 1) return primary
+        val cur = _uiState.value
+        return all.firstOrNull { c ->
+            CommandProcessor.isNainaOffCommand(c) ||
+                CommandProcessor.isNainaOnCommand(c) ||
+                CommandProcessor.parseInterruptCommand(c).first ||
+                (cur.isIncomingCallRinging && CommandProcessor.parseIncomingCallDecision(c) != null) ||
+                (cur.pendingCallRequest != null && CommandProcessor.parseVoiceConfirmation(c) != null)
+        } ?: primary
+    }
+
+    fun startHandsFreeFromWake(
+        trailingCommand: String,
+        hasRecordAudioPermission: Boolean,
+        listenDelayMs: Long = 220L
+    ) {
         hasRecordAudioCached = hasRecordAudioPermission
         launchedExternalActivity = false
         if (trailingCommand.isNotBlank() && CommandProcessor.isNainaOffCommand(trailingCommand)) {
@@ -283,17 +318,19 @@ class VoiceAssistantViewModel @Inject constructor(
         }
         wakeWordCoordinator.setNainaSleeping(false)
         handsFreeSessionActive = hasRecordAudioPermission
+        syncForegroundBusyFlag()
         if (trailingCommand.isNotBlank()) {
             handleCommandText(trailingCommand)
         } else {
-            startListening(hasRecordAudioPermission = hasRecordAudioPermission)
+            startListening(hasRecordAudioPermission = hasRecordAudioPermission, delayMs = listenDelayMs)
         }
     }
 
-    fun startListening(hasRecordAudioPermission: Boolean) {
+    fun startListening(hasRecordAudioPermission: Boolean, delayMs: Long = 0L) {
         val language = _uiState.value.settings.preferredLanguage
         if (!hasRecordAudioPermission) {
             handsFreeSessionActive = false
+            syncForegroundBusyFlag()
             _events.tryEmit(
                 AssistantUiEvent.RequestPermission(
                     permission = Manifest.permission.RECORD_AUDIO,
@@ -307,6 +344,7 @@ class VoiceAssistantViewModel @Inject constructor(
         if (_uiState.value.status is AssistantStatus.Listening) {
             handsFreeSessionActive = false
             speechRecognitionManager.stopListening()
+            syncForegroundBusyFlag()
             return
         }
 
@@ -319,7 +357,8 @@ class VoiceAssistantViewModel @Inject constructor(
                 status = AssistantStatus.Listening(rmsDb = 0f, partialText = "")
             )
         }
-        speechRecognitionManager.startListening(language, preferOffline)
+        syncForegroundBusyFlag()
+        speechRecognitionManager.startListening(language, preferOffline, delayMs = delayMs)
     }
 
     fun stopListeningOrSpeaking() {
@@ -328,6 +367,7 @@ class VoiceAssistantViewModel @Inject constructor(
         speechRecognitionManager.cancel()
         textToSpeechManager.stop()
         _uiState.update { it.copy(status = AssistantStatus.Idle) }
+        syncForegroundBusyFlag()
     }
 
     fun handleCommandText(rawText: String) {
@@ -376,10 +416,10 @@ class VoiceAssistantViewModel @Inject constructor(
                     lastResponseText = msg
                 )
             }
-            if (currentState.settings.autoSpeakResponses) {
+            val spoke = currentState.settings.autoSpeakResponses &&
                 textToSpeechManager.speak(msg, language)
-            }
-            scheduleSilentFollowUpIfTtsDisabled(currentState.settings.autoSpeakResponses)
+            syncForegroundBusyFlag()
+            scheduleFollowUpIfNoSpeechStarted(spoke)
             return
         }
 
@@ -422,10 +462,10 @@ class VoiceAssistantViewModel @Inject constructor(
                     lastResponseText = askText
                 )
             }
-            if (currentState.settings.autoSpeakResponses) {
+            val spoke = currentState.settings.autoSpeakResponses &&
                 textToSpeechManager.speak(askText, askLang)
-            }
-            scheduleSilentFollowUpIfTtsDisabled(currentState.settings.autoSpeakResponses)
+            syncForegroundBusyFlag()
+            scheduleFollowUpIfNoSpeechStarted(spoke)
             return
         }
 
@@ -464,10 +504,10 @@ class VoiceAssistantViewModel @Inject constructor(
                             lastResponseText = cancelled
                         )
                     }
-                    if (currentState.settings.autoSpeakResponses) {
+                    val spoke = currentState.settings.autoSpeakResponses &&
                         textToSpeechManager.speak(cancelled, language)
-                    }
-                    scheduleSilentFollowUpIfTtsDisabled(currentState.settings.autoSpeakResponses)
+                    syncForegroundBusyFlag()
+                    scheduleFollowUpIfNoSpeechStarted(spoke)
                     return
                 }
                 null -> Unit
@@ -541,9 +581,10 @@ class VoiceAssistantViewModel @Inject constructor(
                     response = result.message,
                     isOffline = result.isOffline
                 )
+                val spoke = autoSpeak && textToSpeechManager.speak(result.message, language)
                 _uiState.update {
                     it.copy(
-                        status = if (autoSpeak && it.isTtsAvailable) {
+                        status = if (spoke && it.isTtsAvailable) {
                             AssistantStatus.Speaking(result.message)
                         } else {
                             AssistantStatus.Idle
@@ -551,13 +592,11 @@ class VoiceAssistantViewModel @Inject constructor(
                         lastResponseText = result.message
                     )
                 }
-                if (autoSpeak) {
-                    textToSpeechManager.speak(result.message, language)
-                }
+                syncForegroundBusyFlag()
                 result.launchIntent?.let { intent ->
                     _events.tryEmit(AssistantUiEvent.LaunchActivity(intent))
                 }
-                scheduleSilentFollowUpIfTtsDisabled(autoSpeak)
+                scheduleFollowUpIfNoSpeechStarted(spoke)
             }
 
             is CommandExecutionResult.NeedsContactSelection -> {
@@ -577,10 +616,9 @@ class VoiceAssistantViewModel @Inject constructor(
                         )
                     )
                 }
-                if (autoSpeak) {
-                    textToSpeechManager.speak(prompt, language)
-                }
-                scheduleSilentFollowUpIfTtsDisabled(autoSpeak)
+                val spoke = autoSpeak && textToSpeechManager.speak(prompt, language)
+                syncForegroundBusyFlag()
+                scheduleFollowUpIfNoSpeechStarted(spoke)
             }
 
             is CommandExecutionResult.NeedsCallConfirmation -> {
@@ -596,10 +634,9 @@ class VoiceAssistantViewModel @Inject constructor(
                         contactSelectionState = null
                     )
                 }
-                if (autoSpeak) {
-                    textToSpeechManager.speak(prompt, language)
-                }
-                scheduleSilentFollowUpIfTtsDisabled(autoSpeak)
+                val spoke = autoSpeak && textToSpeechManager.speak(prompt, language)
+                syncForegroundBusyFlag()
+                scheduleFollowUpIfNoSpeechStarted(spoke)
             }
 
             is CommandExecutionResult.NeedsPermission -> {
@@ -612,6 +649,7 @@ class VoiceAssistantViewModel @Inject constructor(
                         lastResponseText = result.reason
                     )
                 }
+                syncForegroundBusyFlag()
                 _events.tryEmit(
                     AssistantUiEvent.RequestPermission(
                         permission = result.permission,
@@ -621,6 +659,7 @@ class VoiceAssistantViewModel @Inject constructor(
             }
 
             is CommandExecutionResult.OfflineUnsupported -> {
+                launchedExternalActivity = false
                 historyRepository.addEntry(
                     query = queryText,
                     response = result.message,
@@ -633,12 +672,13 @@ class VoiceAssistantViewModel @Inject constructor(
                         lastResponseText = result.message
                     )
                 }
-                if (autoSpeak) {
-                    textToSpeechManager.speak(result.message, language)
-                }
+                val spoke = autoSpeak && textToSpeechManager.speak(result.message, language)
+                syncForegroundBusyFlag()
+                scheduleFollowUpIfNoSpeechStarted(spoke)
             }
 
             is CommandExecutionResult.Failure -> {
+                launchedExternalActivity = false
                 historyRepository.addEntry(
                     query = queryText,
                     response = result.message,
@@ -651,15 +691,15 @@ class VoiceAssistantViewModel @Inject constructor(
                         lastResponseText = result.message
                     )
                 }
-                if (autoSpeak) {
-                    textToSpeechManager.speak(result.message, language)
-                }
+                val spoke = autoSpeak && textToSpeechManager.speak(result.message, language)
+                syncForegroundBusyFlag()
+                scheduleFollowUpIfNoSpeechStarted(spoke)
             }
         }
     }
 
-    private fun scheduleSilentFollowUpIfTtsDisabled(autoSpeak: Boolean) {
-        if (autoSpeak && _uiState.value.isTtsAvailable) return
+    private fun scheduleFollowUpIfNoSpeechStarted(didSpeak: Boolean) {
+        if (didSpeak && _uiState.value.isTtsAvailable) return
         if (!handsFreeSessionActive || launchedExternalActivity || wakeWordCoordinator.isNainaSleeping.value || !hasRecordAudioCached) return
         viewModelScope.launch {
             delay(260L)
@@ -689,10 +729,9 @@ class VoiceAssistantViewModel @Inject constructor(
             )
         }
         val autoSpeak = _uiState.value.settings.autoSpeakResponses
-        if (autoSpeak) {
-            textToSpeechManager.speak(prompt, language)
-        }
-        scheduleSilentFollowUpIfTtsDisabled(autoSpeak)
+        val spoke = autoSpeak && textToSpeechManager.speak(prompt, language)
+        syncForegroundBusyFlag()
+        scheduleFollowUpIfNoSpeechStarted(spoke)
     }
 
     fun onConfirmCall(forceDialerFallback: Boolean = false) {

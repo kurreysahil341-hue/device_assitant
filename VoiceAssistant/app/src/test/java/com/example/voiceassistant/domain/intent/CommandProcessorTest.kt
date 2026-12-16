@@ -116,4 +116,24 @@ class CommandProcessorTest {
         assertEquals(false, CommandProcessor.parseIncomingCallDecision("काटो"))
         assertEquals(null, CommandProcessor.parseIncomingCallDecision("open camera"))
     }
+
+    @Test
+    fun `parses expanded Hinglish app, call, and offline time-date queries`() {
+        val yt = processor.parseIntent("youtube chalu karo")
+        assertTrue(yt is CommandIntent.OpenApp)
+        assertEquals(SystemAppTarget.YOUTUBE, (yt as CommandIntent.OpenApp).target)
+
+        assertEquals(CommandIntent.OpenCamera, processor.parseIntent("camera khol do"))
+
+        val call1 = processor.parseIntent("rahul ko call kar")
+        assertTrue(call1 is CommandIntent.CallContact)
+        assertEquals("rahul", (call1 as CommandIntent.CallContact).contactQuery)
+
+        val call2 = processor.parseIntent("call lagao rahul ko")
+        assertTrue(call2 is CommandIntent.CallContact)
+        assertEquals("rahul", (call2 as CommandIntent.CallContact).contactQuery)
+
+        assertEquals(CommandIntent.GetTimeDate, processor.parseIntent("time kya hua"))
+        assertEquals(CommandIntent.GetTimeDate, processor.parseIntent("आज की तारीख क्या है"))
+    }
 }

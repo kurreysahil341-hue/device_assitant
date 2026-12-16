@@ -80,12 +80,14 @@ class WakeWordService : Service() {
     private var isListening = false
     private var isDestroyed = false
     private var isCommandListenMode = false
+    private var commandRetryCount = 0
     private var bgPendingCall: PendingCallRequest? = null
     private var bgIncomingCallPending = false
     private var currentLanguage: AssistantLanguage = AssistantLanguage.ENGLISH
     private var isWakeEnabled: Boolean = true
     private var isForegroundSpeechActive: Boolean = false
     private var isInPhoneCall: Boolean = false
+    private var pendingPartialTrailing: String = ""
 
     private val phoneStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -105,7 +107,9 @@ class WakeWordService : Service() {
 
     private val partialWakeRunnable = Runnable {
         if (!isDestroyed && !isCommandListenMode && isWakeEnabled && !isForegroundSpeechActive && !isInPhoneCall) {
-            handleWakeWordTriggered("")
+            val captured = pendingPartialTrailing
+            pendingPartialTrailing = ""
+            handleWakeWordTriggered(captured)
         }
     }
 
@@ -154,11 +158,9 @@ class WakeWordService : Service() {
         val settings = settingsRepository.settings.value
         val language = settings.preferredLanguage
         val prompt = pick(language, "Incoming call. Pick up?", "कॉल आ रही है। उठाऊँ?")
-        if (settings.autoSpeakResponses) {
-            textToSpeechManager.speak(prompt, language)
-        }
+        val spoke = settings.autoSpeakResponses && textToSpeechManager.speak(prompt, language)
         serviceScope.launch {
-            waitForTtsThenContinueInBackground(settings.autoSpeakResponses)
+            waitForTtsThenContinueInBackground(spoke)
         }
     }
 
@@ -225,34 +227,47 @@ class WakeWordService : Service() {
             combine(
                 settingsRepository.settings,
                 wakeWordCoordinator.isForegroundSpeechActive,
+                wakeWordCoordinator.isForegroundBusy,
                 wakeWordCoordinator.isNainaSleeping
-            ) { settings, foregroundActive, sleeping ->
-                Triple(settings, foregroundActive, sleeping)
-            }.collect { (settings, foregroundActive, sleeping) ->
-                val languageChanged = currentLanguage != settings.preferredLanguage
-                currentLanguage = settings.preferredLanguage
-                isWakeEnabled = settings.wakeWordEnabled
-                isForegroundSpeechActive = foregroundActive
+            ) { settings, foregroundSpeech, foregroundBusy, sleeping ->
+                StateSnapshot(
+                    settings = settings,
+                    foregroundBlocked = foregroundSpeech || foregroundBusy,
+                    sleeping = sleeping
+                )
+            }.collect { snap ->
+                val languageChanged = currentLanguage != snap.settings.preferredLanguage
+                val wasForegroundBlocked = isForegroundSpeechActive
+                currentLanguage = snap.settings.preferredLanguage
+                isWakeEnabled = snap.settings.wakeWordEnabled
+                isForegroundSpeechActive = snap.foregroundBlocked
 
-                if (!settings.wakeWordEnabled) {
+                if (!snap.settings.wakeWordEnabled) {
                     stopGracefully()
                     return@collect
                 }
 
-                if ((languageChanged || sleeping) && wakeWordCoordinator.isServiceRunning.value) {
-                    updateNotification(settings.preferredLanguage)
+                if ((languageChanged || snap.sleeping) && wakeWordCoordinator.isServiceRunning.value) {
+                    updateNotification(snap.settings.preferredLanguage)
                 }
 
-                if (foregroundActive) {
+                if (snap.foregroundBlocked) {
                     isCommandListenMode = false
+                    commandRetryCount = 0
                     bgPendingCall = null
                     pauseRecognizer()
-                } else {
-                    scheduleListen(delayMs = 350L)
+                } else if (wasForegroundBlocked || (!isListening && !isInPhoneCall)) {
+                    scheduleListen(delayMs = 400L)
                 }
             }
         }
     }
+
+    private data class StateSnapshot(
+        val settings: com.example.voiceassistant.domain.model.AssistantSettings,
+        val foregroundBlocked: Boolean,
+        val sleeping: Boolean
+    )
 
     private fun scheduleListen(delayMs: Long) {
         mainHandler.removeCallbacks(restartRunnable)
@@ -264,11 +279,14 @@ class WakeWordService : Service() {
     private fun pauseRecognizer() {
         mainHandler.removeCallbacks(restartRunnable)
         mainHandler.removeCallbacks(partialWakeRunnable)
+        pendingPartialTrailing = ""
         mainHandler.post {
             isListening = false
             try {
-                speechRecognizer?.cancel()
+                speechRecognizer?.destroy()
             } catch (_: Exception) {
+            } finally {
+                speechRecognizer = null
             }
         }
     }
@@ -284,12 +302,17 @@ class WakeWordService : Service() {
         }
 
         try {
-            if (speechRecognizer == null) {
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                    setRecognitionListener(createListener())
+            // Destroy previous recognizer cleanly before creating a new one to avoid ERROR_RECOGNIZER_BUSY
+            if (speechRecognizer != null) {
+                try {
+                    speechRecognizer?.destroy()
+                } catch (_: Exception) {
                 }
-            } else {
-                speechRecognizer?.cancel()
+                speechRecognizer = null
+            }
+
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                setRecognitionListener(createListener())
             }
 
             val language = currentLanguage
@@ -302,11 +325,10 @@ class WakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.speechLocaleTag)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language.speechLocaleTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
                 if (!isCommandListenMode) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 8000L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 8000L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
                 }
             }
 
@@ -315,7 +337,14 @@ class WakeWordService : Service() {
         } catch (_: Exception) {
             isListening = false
             isCommandListenMode = false
-            scheduleListen(delayMs = 1500L)
+            commandRetryCount = 0
+            try {
+                speechRecognizer?.destroy()
+            } catch (_: Exception) {
+            } finally {
+                speechRecognizer = null
+            }
+            scheduleListen(delayMs = 1200L)
         }
     }
 
@@ -331,44 +360,66 @@ class WakeWordService : Service() {
 
         override fun onError(error: Int) {
             mainHandler.removeCallbacks(partialWakeRunnable)
+            pendingPartialTrailing = ""
             isListening = false
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                 stopGracefully()
                 return
             }
+            if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                error == SpeechRecognizer.ERROR_AUDIO ||
+                error == SpeechRecognizer.ERROR_CLIENT
+            ) {
+                try {
+                    speechRecognizer?.destroy()
+                } catch (_: Exception) {
+                } finally {
+                    speechRecognizer = null
+                }
+            }
             if (isCommandListenMode &&
                 (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
             ) {
+                if (commandRetryCount < 1) {
+                    commandRetryCount++
+                    scheduleListen(delayMs = 350L)
+                    return
+                }
+                commandRetryCount = 0
                 isCommandListenMode = false
                 bgPendingCall = null
                 bgIncomingCallPending = false
             }
             val retryDelay = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 1200L
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 700L
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                SpeechRecognizer.ERROR_AUDIO -> 1500L
-                else -> 1200L
+                SpeechRecognizer.ERROR_AUDIO -> 1100L
+                else -> 900L
             }
             scheduleListen(delayMs = retryDelay)
         }
 
         override fun onResults(results: Bundle?) {
             mainHandler.removeCallbacks(partialWakeRunnable)
+            pendingPartialTrailing = ""
             isListening = false
             val candidates = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
                 .orEmpty()
 
             if (isCommandListenMode) {
-                val spoken = candidates.firstOrNull()?.trim().orEmpty()
-                if (spoken.isBlank()) {
+                val chosen = pickBestCommandCandidate(candidates)
+                if (chosen.isBlank()) {
                     isCommandListenMode = false
+                    commandRetryCount = 0
                     bgPendingCall = null
                     bgIncomingCallPending = false
-                    scheduleListen(delayMs = 800L)
+                    scheduleListen(delayMs = 700L)
                 } else {
-                    executeBackgroundCommand(spoken)
+                    commandRetryCount = 0
+                    executeBackgroundCommand(chosen)
                 }
                 return
             }
@@ -381,38 +432,55 @@ class WakeWordService : Service() {
             if (wakeMatch != null) {
                 handleWakeWordTriggered(wakeMatch.trailingCommand)
             } else {
-                scheduleListen(delayMs = 700L)
+                scheduleListen(delayMs = 550L)
             }
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
             if (isCommandListenMode) return
-            val partial = partialResults
+            val candidates = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
-                ?.trim()
+                ?.mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
                 .orEmpty()
-            if (partial.isBlank()) return
+            if (candidates.isEmpty()) return
 
-            val match = WakeWordDetector.detect(partial)
-            if (match.matched && match.trailingCommand.isBlank()) {
-                mainHandler.removeCallbacks(partialWakeRunnable)
-                mainHandler.postDelayed(partialWakeRunnable, 650L)
-            } else if (match.matched && match.trailingCommand.isNotBlank()) {
-                mainHandler.removeCallbacks(partialWakeRunnable)
-            }
+            val match = candidates
+                .asSequence()
+                .map { WakeWordDetector.detect(it) }
+                .firstOrNull { it.matched } ?: return
+
+            mainHandler.removeCallbacks(partialWakeRunnable)
+            pendingPartialTrailing = match.trailingCommand
+            val debounceMs = if (match.trailingCommand.isBlank()) 800L else 1100L
+            mainHandler.postDelayed(partialWakeRunnable, debounceMs)
         }
 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 
+    private fun pickBestCommandCandidate(candidates: List<String>): String {
+        if (candidates.isEmpty()) return ""
+        return candidates.firstOrNull { candidate ->
+            CommandProcessor.isNainaOffCommand(candidate) ||
+                CommandProcessor.isNainaOnCommand(candidate) ||
+                CommandProcessor.parseInterruptCommand(candidate).first ||
+                CommandProcessor.isStopSessionCommand(candidate) ||
+                (bgPendingCall != null && CommandProcessor.parseVoiceConfirmation(candidate) != null) ||
+                ((bgIncomingCallPending || wakeWordCoordinator.isIncomingCallRinging.value) &&
+                    CommandProcessor.parseIncomingCallDecision(candidate) != null)
+        } ?: candidates.first()
+    }
+
     private fun handleWakeWordTriggered(trailingCommand: String) {
         mainHandler.removeCallbacks(restartRunnable)
         mainHandler.removeCallbacks(partialWakeRunnable)
+        pendingPartialTrailing = ""
         isListening = false
         try {
-            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
         } catch (_: Exception) {
+        } finally {
+            speechRecognizer = null
         }
 
         val cleanTrailing = trailingCommand.trim()
@@ -422,7 +490,7 @@ class WakeWordService : Service() {
         // If Naina is sleeping, stay asleep on "band ho ja"; otherwise wake up with chime
         if (wakeWordCoordinator.isNainaSleeping.value) {
             if (cleanTrailing.isNotBlank() && CommandProcessor.isNainaOffCommand(cleanTrailing)) {
-                scheduleListen(delayMs = 900L)
+                scheduleListen(delayMs = 700L)
                 return
             }
             wakeWordCoordinator.setNainaSleeping(false)
@@ -432,15 +500,13 @@ class WakeWordService : Service() {
                     trailingCommand = if (cleanTrailing.isBlank()) "on" else cleanTrailing,
                     chimePlayed = true
                 )
-                scheduleListen(delayMs = 1500L)
                 return
             }
             if (cleanTrailing.isBlank() || CommandProcessor.isNainaOnCommand(cleanTrailing)) {
-                if (settings.autoSpeakResponses) {
+                val spoke = settings.autoSpeakResponses &&
                     textToSpeechManager.speak(pick(language, "I'm on.", "ऑन हो गई।"), language)
-                }
                 serviceScope.launch {
-                    waitForTtsThenContinueInBackground(settings.autoSpeakResponses)
+                    waitForTtsThenContinueInBackground(spoke)
                 }
             } else {
                 executeBackgroundCommand(cleanTrailing)
@@ -451,18 +517,18 @@ class WakeWordService : Service() {
         if (cleanTrailing.isNotBlank() && CommandProcessor.isNainaOffCommand(cleanTrailing)) {
             wakeWordCoordinator.setNainaSleeping(true)
             isCommandListenMode = false
+            commandRetryCount = 0
             bgPendingCall = null
             if (wakeWordCoordinator.isAppInForeground.value) {
                 wakeWordCoordinator.notifyWakeWordDetected(
                     trailingCommand = cleanTrailing,
                     chimePlayed = true
                 )
-                scheduleListen(delayMs = 1500L)
             } else {
                 if (settings.autoSpeakResponses) {
                     textToSpeechManager.speak(pick(language, "Paused.", "बंद हो गई।"), language)
                 }
-                scheduleListen(delayMs = 1200L)
+                scheduleListen(delayMs = 1100L)
             }
             return
         }
@@ -475,7 +541,6 @@ class WakeWordService : Service() {
                 trailingCommand = cleanTrailing,
                 chimePlayed = true
             )
-            scheduleListen(delayMs = 1500L)
             return
         }
 
@@ -484,7 +549,9 @@ class WakeWordService : Service() {
             executeBackgroundCommand(cleanTrailing)
         } else {
             isCommandListenMode = true
-            scheduleListen(delayMs = 220L)
+            commandRetryCount = 0
+            // Wait 380ms so activation chime finishes before opening microphone
+            scheduleListen(delayMs = 380L)
         }
     }
 
@@ -513,11 +580,9 @@ class WakeWordService : Service() {
             } else {
                 pick(language, "Already on.", "पहले से ऑन हूँ।")
             }
-            if (settings.autoSpeakResponses) {
-                textToSpeechManager.speak(msg, language)
-            }
+            val spoke = settings.autoSpeakResponses && textToSpeechManager.speak(msg, language)
             serviceScope.launch {
-                waitForTtsThenContinueInBackground(settings.autoSpeakResponses)
+                waitForTtsThenContinueInBackground(spoke)
             }
             return
         }
@@ -539,11 +604,9 @@ class WakeWordService : Service() {
                 "What happened, buddy? What should I do?"
             }
             val askLang = if (isHindiSpeech) AssistantLanguage.HINDI else AssistantLanguage.ENGLISH
-            if (settings.autoSpeakResponses) {
-                textToSpeechManager.speak(askText, askLang)
-            }
+            val spoke = settings.autoSpeakResponses && textToSpeechManager.speak(askText, askLang)
             serviceScope.launch {
-                waitForTtsThenContinueInBackground(settings.autoSpeakResponses)
+                waitForTtsThenContinueInBackground(spoke)
             }
             return
         }
@@ -609,14 +672,12 @@ class WakeWordService : Service() {
                 }
                 false -> {
                     bgPendingCall = null
-                    if (settings.autoSpeakResponses) {
-                        textToSpeechManager.speak(
-                            pick(language, "Cancelled. What next?", "रद्द। क्या हुआ यार, क्या करूँ?"),
-                            language
-                        )
-                    }
+                    val spoke = settings.autoSpeakResponses && textToSpeechManager.speak(
+                        pick(language, "Cancelled. What next?", "रद्द। क्या हुआ यार, क्या करूँ?"),
+                        language
+                    )
                     serviceScope.launch {
-                        waitForTtsThenContinueInBackground(settings.autoSpeakResponses)
+                        waitForTtsThenContinueInBackground(spoke)
                     }
                     return
                 }
@@ -629,15 +690,14 @@ class WakeWordService : Service() {
             when (result) {
                 is CommandExecutionResult.SpokenResponse -> {
                     historyRepository.addEntry(clean, result.message, isOffline = result.isOffline)
-                    if (settings.autoSpeakResponses) {
+                    val spoke = settings.autoSpeakResponses &&
                         textToSpeechManager.speak(result.message, command.language)
-                    }
                     if (result.launchIntent != null) {
                         isCommandListenMode = false
                         launchSafeFromService(result.launchIntent)
                         scheduleListen(delayMs = 1500L)
                     } else {
-                        waitForTtsThenContinueInBackground(settings.autoSpeakResponses)
+                        waitForTtsThenContinueInBackground(spoke)
                     }
                 }
 
@@ -647,10 +707,9 @@ class WakeWordService : Service() {
                     val prompt = "${result.promptMessage} ${
                         pick(command.language, "Yes or No?", "हाँ या ना?")
                     }"
-                    if (settings.autoSpeakResponses) {
+                    val spoke = settings.autoSpeakResponses &&
                         textToSpeechManager.speak(prompt, command.language)
-                    }
-                    waitForTtsThenContinueInBackground(settings.autoSpeakResponses)
+                    waitForTtsThenContinueInBackground(spoke)
                 }
 
                 is CommandExecutionResult.NeedsContactSelection -> {
@@ -668,10 +727,9 @@ class WakeWordService : Service() {
                             "Call ${firstMatch.displayName}? Yes or No?",
                             "${firstMatch.displayName} को कॉल करूँ? हाँ या ना?"
                         )
-                        if (settings.autoSpeakResponses) {
+                        val spoke = settings.autoSpeakResponses &&
                             textToSpeechManager.speak(prompt, command.language)
-                        }
-                        waitForTtsThenContinueInBackground(settings.autoSpeakResponses)
+                        waitForTtsThenContinueInBackground(spoke)
                     } else {
                         isCommandListenMode = false
                         scheduleListen(delayMs = 1000L)
@@ -695,18 +753,16 @@ class WakeWordService : Service() {
 
                 is CommandExecutionResult.OfflineUnsupported -> {
                     historyRepository.addEntry(clean, result.message, isOffline = true, isError = true)
-                    if (settings.autoSpeakResponses) {
+                    val spoke = settings.autoSpeakResponses &&
                         textToSpeechManager.speak(result.message, command.language)
-                    }
-                    waitForTtsThenContinueInBackground(settings.autoSpeakResponses)
+                    waitForTtsThenContinueInBackground(spoke)
                 }
 
                 is CommandExecutionResult.Failure -> {
                     historyRepository.addEntry(clean, result.message, isOffline = result.isOffline, isError = true)
-                    if (settings.autoSpeakResponses) {
+                    val spoke = settings.autoSpeakResponses &&
                         textToSpeechManager.speak(result.message, command.language)
-                    }
-                    waitForTtsThenContinueInBackground(settings.autoSpeakResponses)
+                    waitForTtsThenContinueInBackground(spoke)
                 }
             }
         }
@@ -750,8 +806,8 @@ class WakeWordService : Service() {
         }
     }
 
-    private suspend fun waitForTtsThenContinueInBackground(autoSpeak: Boolean) {
-        if (autoSpeak) {
+    private suspend fun waitForTtsThenContinueInBackground(didSpeak: Boolean) {
+        if (didSpeak) {
             delay(250L)
             var waited = 0L
             while (textToSpeechManager.isSpeaking.value && waited < 10000L) {

@@ -8,12 +8,13 @@ data class WakeWordMatch(
 object WakeWordDetector {
 
     private val wakeWordRegex = Regex(
-        pattern = "(?:^|\\s)(?:hey|he|hai|hi|ok|okay|हे|ऐ|हाय|ओके)\\s*,?\\s*(?:naina|nena|nainaa|नैना|नयना)\\b[,.:!?।\\s]*(.*)$",
+        pattern = "(?:^|\\s)(?:hey|he|hai|hay|hi|hii|a|ok|okay|हे|ऐ|है|ए|हाय|ओके)\\s*,?\\s*(?:naina|nena|nainaa|nina|neena|nyna|nana|नैना|नयना|नेना|नीना)\\b[,.:!?।\\s]*(.*)$",
         option = RegexOption.IGNORE_CASE
     )
 
-    private val standaloneHindiWakeRegex = Regex(
-        pattern = "^(?:हे\\s*,?\\s*नैना|ऐ\\s*,?\\s*नैना|नैना)[,.:!?।\\s]*(.*)$"
+    private val standaloneWakeRegex = Regex(
+        pattern = "^(?:हे\\s*,?\\s*(?:नैना|नेना|नीना)|ऐ\\s*,?\\s*(?:नैना|नेना|नीना)|है\\s*,?\\s*नैना|naina|nena|nainaa|नैना|नयना|नेना|नीना)\\b[,.:!?।\\s]*(.*)$",
+        option = RegexOption.IGNORE_CASE
     )
 
     fun detect(rawText: String): WakeWordMatch {
@@ -25,7 +26,7 @@ object WakeWordDetector {
             return WakeWordMatch(matched = true, trailingCommand = trailing)
         }
 
-        standaloneHindiWakeRegex.matchEntire(trimmed)?.let { match ->
+        standaloneWakeRegex.matchEntire(trimmed)?.let { match ->
             val trailing = match.groupValues.getOrNull(1)?.trim().orEmpty()
             return WakeWordMatch(matched = true, trailingCommand = trailing)
         }

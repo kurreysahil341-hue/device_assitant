@@ -126,7 +126,11 @@ export function App() {
   const wakeChimePlayedRef = useRef(false);
   const isNainaSleepingRef = useRef(false);
   const incomingCallRingingRef = useRef(false);
-  const startVoiceListeningRef = useRef<() => void>(() => {});
+  const startVoiceListeningRef = useRef<(delayMs?: number) => void>(() => {});
+  const handleCommandTextRef = useRef<(rawText: string) => Promise<void>>(async () => {});
+  const speakResponseRef = useRef<
+    (text: string, language: AssistantLanguage, options?: { continueHandsFree?: boolean }) => void
+  >(() => {});
   const speechControllerRef = useRef<WebSpeechController | null>(null);
   const wakeListenerRef = useRef<WebWakeWordListener | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -231,6 +235,10 @@ export function App() {
     },
     [permissions.recordAudioGranted, settings.autoSpeakResponses]
   );
+
+  useEffect(() => {
+    speakResponseRef.current = speakResponse;
+  }, [speakResponse]);
 
   const applyExecutionResult = useCallback(
     (
@@ -626,7 +634,7 @@ export function App() {
           wakeChimePlayedRef.current = true;
         }
         if (permissions.recordAudioGranted) {
-          startVoiceListeningRef.current();
+          startVoiceListeningRef.current(280);
         } else {
           const ack = pick(language, 'Listening.', 'हाँ, बोलो।');
           setLastResponseText(ack);
@@ -660,70 +668,83 @@ export function App() {
     ]
   );
 
-  const startVoiceListening = useCallback(() => {
-    wakeListenerRef.current?.stop(setIsWakeListeningActive);
-    TextToSpeechManager.stop();
-    setLastActionUrl(undefined);
-    setLastActionLabel(undefined);
-    setStatus({ type: 'Listening', rmsDb: 0, partialText: '' });
+  useEffect(() => {
+    handleCommandTextRef.current = handleCommandText;
+  }, [handleCommandText]);
 
-    void speechControllerRef.current?.start(settings.preferredLanguage, {
-      onReady: () => {
-        setStatus({ type: 'Listening', rmsDb: 0, partialText: '' });
-      },
-      onRms: (rmsDb) => {
-        setStatus((cur) =>
-          cur.type === 'Listening' ? { ...cur, rmsDb } : cur
-        );
-      },
-      onPartial: (partialText) => {
-        setStatus((cur) =>
-          cur.type === 'Listening' ? { ...cur, partialText } : cur
-        );
-      },
-      onFinal: (finalText) => {
-        void handleCommandText(finalText);
-      },
-      onError: (message) => {
-        if (handsFreeSessionRef.current) {
-          handsFreeSessionRef.current = false;
-          wakeChimePlayedRef.current = false;
-          setIsHandsFreeActive(false);
-          setStatus({ type: 'Idle' });
-        } else {
-          setStatus({ type: 'Error', message });
-          setLastResponseText(message);
-        }
-      },
-      onEnd: () => {
-        if (handsFreeSessionRef.current) {
-          handsFreeSessionRef.current = false;
-          wakeChimePlayedRef.current = false;
-          setIsHandsFreeActive(false);
-        }
-        setStatus((cur) => (cur.type === 'Listening' ? { type: 'Idle' } : cur));
-      },
-    });
-  }, [handleCommandText, settings.preferredLanguage]);
+  const startVoiceListening = useCallback(
+    (delayMs = 0) => {
+      wakeListenerRef.current?.stop(setIsWakeListeningActive);
+      TextToSpeechManager.stop();
+      setLastActionUrl(undefined);
+      setLastActionLabel(undefined);
+      setStatus({ type: 'Listening', rmsDb: 0, partialText: '' });
+
+      void speechControllerRef.current?.start(
+        settings.preferredLanguage,
+        {
+          onReady: () => {
+            setStatus({ type: 'Listening', rmsDb: 0, partialText: '' });
+          },
+          onRms: (rmsDb) => {
+            setStatus((cur) =>
+              cur.type === 'Listening' ? { ...cur, rmsDb } : cur
+            );
+          },
+          onPartial: (partialText) => {
+            setStatus((cur) =>
+              cur.type === 'Listening' ? { ...cur, partialText } : cur
+            );
+          },
+          onFinal: (finalText) => {
+            void handleCommandTextRef.current(finalText);
+          },
+          onError: (message) => {
+            if (handsFreeSessionRef.current) {
+              handsFreeSessionRef.current = false;
+              wakeChimePlayedRef.current = false;
+              setIsHandsFreeActive(false);
+              setStatus({ type: 'Idle' });
+            } else {
+              setStatus({ type: 'Error', message });
+              setLastResponseText(message);
+            }
+          },
+          onEnd: () => {
+            if (handsFreeSessionRef.current) {
+              handsFreeSessionRef.current = false;
+              wakeChimePlayedRef.current = false;
+              setIsHandsFreeActive(false);
+            }
+            setStatus((cur) => (cur.type === 'Listening' ? { type: 'Idle' } : cur));
+          },
+        },
+        delayMs
+      );
+    },
+    [settings.preferredLanguage]
+  );
 
   useEffect(() => {
     startVoiceListeningRef.current = startVoiceListening;
   }, [startVoiceListening]);
+
+  const isAudioBusy =
+    status.type === 'Listening' ||
+    status.type === 'Processing' ||
+    status.type === 'Speaking';
+  const canWakeListen =
+    settings.wakeWordEnabled &&
+    permissions.recordAudioGranted &&
+    !isHandsFreeActive &&
+    !isAudioBusy;
 
   // Continuous "Hey Naina" wake word listener (offline & online)
   useEffect(() => {
     const wakeListener = wakeListenerRef.current;
     if (!wakeListener) return;
 
-    const shouldRun =
-      settings.wakeWordEnabled &&
-      permissions.recordAudioGranted &&
-      !isHandsFreeActive &&
-      status.type !== 'Listening' &&
-      status.type !== 'Processing' &&
-      status.type !== 'Speaking';
-
-    if (!shouldRun) {
+    if (!canWakeListen) {
       wakeListener.stop(setIsWakeListeningActive);
       return;
     }
@@ -747,15 +768,17 @@ export function App() {
           if (!cleanTrailing || CommandProcessor.isNainaOnCommand(cleanTrailing)) {
             const msg = pick(settings.preferredLanguage, "I'm on.", 'ऑन हो गई।');
             setLastResponseText(msg);
-            speakResponse(msg, settings.preferredLanguage, { continueHandsFree: true });
+            speakResponseRef.current(msg, settings.preferredLanguage, {
+              continueHandsFree: true,
+            });
           } else {
-            void handleCommandText(cleanTrailing);
+            void handleCommandTextRef.current(cleanTrailing);
           }
           return;
         }
 
         if (cleanTrailing && CommandProcessor.isNainaOffCommand(cleanTrailing)) {
-          void handleCommandText(cleanTrailing);
+          void handleCommandTextRef.current(cleanTrailing);
           return;
         }
 
@@ -767,11 +790,9 @@ export function App() {
         }
 
         if (cleanTrailing) {
-          void handleCommandText(cleanTrailing);
+          void handleCommandTextRef.current(cleanTrailing);
         } else {
-          window.setTimeout(() => {
-            startVoiceListening();
-          }, 180);
+          startVoiceListeningRef.current(280);
         }
       },
       setIsWakeListeningActive
@@ -780,16 +801,7 @@ export function App() {
     return () => {
       wakeListener.stop(setIsWakeListeningActive);
     };
-  }, [
-    handleCommandText,
-    isHandsFreeActive,
-    permissions.recordAudioGranted,
-    settings.preferredLanguage,
-    settings.wakeWordEnabled,
-    speakResponse,
-    startVoiceListening,
-    status.type,
-  ]);
+  }, [canWakeListen, settings.preferredLanguage]);
 
   const handleMicClick = () => {
     if (status.type === 'Listening') {
@@ -814,8 +826,10 @@ export function App() {
     if (!wakeChimePlayedRef.current) {
       playMicActivationChime();
       wakeChimePlayedRef.current = true;
+      startVoiceListening(280);
+    } else {
+      startVoiceListening();
     }
-    startVoiceListening();
   };
 
   const handleStopSpeaking = () => {

@@ -47,6 +47,10 @@ sealed interface CommandIntent {
         override val requiresInternet: Boolean = false
     }
 
+    data object GetTimeDate : CommandIntent {
+        override val requiresInternet: Boolean = false
+    }
+
     data class WebSearch(
         val query: String,
         val engine: WebSearchEngine = WebSearchEngine.GOOGLE

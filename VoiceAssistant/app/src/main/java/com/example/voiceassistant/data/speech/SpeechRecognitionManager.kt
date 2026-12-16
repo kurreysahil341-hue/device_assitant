@@ -23,7 +23,10 @@ import javax.inject.Singleton
 sealed interface SpeechEvent {
     data object ReadyForSpeech : SpeechEvent
     data class PartialResult(val text: String) : SpeechEvent
-    data class FinalResult(val text: String) : SpeechEvent
+    data class FinalResult(
+        val text: String,
+        val alternatives: List<String> = emptyList()
+    ) : SpeechEvent
     data class Error(val errorCode: Int, val message: String) : SpeechEvent
 }
 
@@ -35,6 +38,7 @@ class SpeechRecognitionManager @Inject constructor(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
     private var currentLanguage: AssistantLanguage = AssistantLanguage.ENGLISH
+    private var pendingStartRunnable: Runnable? = null
 
     private val _rmsDb = MutableStateFlow(0f)
     val rmsDb: StateFlow<Float> = _rmsDb.asStateFlow()
@@ -47,68 +51,88 @@ class SpeechRecognitionManager @Inject constructor(
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
-    fun startListening(language: AssistantLanguage, preferOffline: Boolean) {
+    fun startListening(language: AssistantLanguage, preferOffline: Boolean, delayMs: Long = 0L) {
         currentLanguage = language
-        mainHandler.post {
-            if (!isAvailable()) {
-                _isListening.value = false
-                wakeWordCoordinator.setForegroundSpeechActive(false)
-                _events.tryEmit(
-                    SpeechEvent.Error(
-                        SpeechRecognizer.ERROR_CLIENT,
-                        pick(
-                            language,
-                            "Speech recognition service is unavailable on this device.",
-                            "इस डिवाइस पर वॉइस रिकग्निशन सेवा उपलब्ध नहीं है।"
-                        )
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable {
+            pendingStartRunnable = null
+            startListeningInternal(language, preferOffline)
+        }
+        pendingStartRunnable = task
+        wakeWordCoordinator.setForegroundSpeechActive(true)
+        if (delayMs > 0L) {
+            mainHandler.postDelayed(task, delayMs)
+        } else {
+            mainHandler.post(task)
+        }
+    }
+
+    private fun startListeningInternal(language: AssistantLanguage, preferOffline: Boolean) {
+        if (!isAvailable()) {
+            _isListening.value = false
+            wakeWordCoordinator.setForegroundSpeechActive(false)
+            _events.tryEmit(
+                SpeechEvent.Error(
+                    SpeechRecognizer.ERROR_CLIENT,
+                    pick(
+                        language,
+                        "Speech recognition service is unavailable on this device.",
+                        "इस डिवाइस पर वॉइस रिकग्निशन सेवा उपलब्ध नहीं है।"
                     )
                 )
-                return@post
+            )
+            return
+        }
+
+        try {
+            wakeWordCoordinator.setForegroundSpeechActive(true)
+            // Recreate cleanly if previously listening to prevent ERROR_RECOGNIZER_BUSY on OEM devices
+            if (speechRecognizer != null) {
+                try {
+                    speechRecognizer?.destroy()
+                } catch (_: Exception) {
+                }
+                speechRecognizer = null
             }
 
-            try {
-                wakeWordCoordinator.setForegroundSpeechActive(true)
-                if (speechRecognizer == null) {
-                    speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-                        setRecognitionListener(createListener())
-                    }
-                } else {
-                    speechRecognizer?.cancel()
-                }
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+                setRecognitionListener(createListener())
+            }
 
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(
-                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                    )
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.speechLocaleTag)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language.speechLocaleTag)
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
-                }
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.speechLocaleTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language.speechLocaleTag)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
+            }
 
-                _rmsDb.value = 0f
-                _isListening.value = true
-                speechRecognizer?.startListening(intent)
-            } catch (e: Exception) {
-                _isListening.value = false
-                wakeWordCoordinator.setForegroundSpeechActive(false)
-                _events.tryEmit(
-                    SpeechEvent.Error(
-                        SpeechRecognizer.ERROR_CLIENT,
-                        e.localizedMessage ?: pick(
-                            language,
-                            "Failed to start voice recognition.",
-                            "वॉइस रिकग्निशन शुरू करने में विफल।"
-                        )
+            _rmsDb.value = 0f
+            _isListening.value = true
+            speechRecognizer?.startListening(intent)
+        } catch (e: Exception) {
+            _isListening.value = false
+            wakeWordCoordinator.setForegroundSpeechActive(false)
+            _events.tryEmit(
+                SpeechEvent.Error(
+                    SpeechRecognizer.ERROR_CLIENT,
+                    e.localizedMessage ?: pick(
+                        language,
+                        "Failed to start voice recognition.",
+                        "वॉइस रिकग्निशन शुरू करने में विफल।"
                     )
                 )
-            }
+            )
         }
     }
 
     fun stopListening() {
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingStartRunnable = null
         mainHandler.post {
             _isListening.value = false
             _rmsDb.value = 0f
@@ -121,6 +145,8 @@ class SpeechRecognitionManager @Inject constructor(
     }
 
     fun cancel() {
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingStartRunnable = null
         mainHandler.post {
             _isListening.value = false
             _rmsDb.value = 0f
@@ -133,6 +159,8 @@ class SpeechRecognitionManager @Inject constructor(
     }
 
     fun destroy() {
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingStartRunnable = null
         mainHandler.post {
             _isListening.value = false
             _rmsDb.value = 0f
@@ -160,9 +188,9 @@ class SpeechRecognitionManager @Inject constructor(
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
         override fun onEndOfSpeech() {
+            // Keep foregroundSpeechActive true until onResults or onError finishes
             _isListening.value = false
             _rmsDb.value = 0f
-            wakeWordCoordinator.setForegroundSpeechActive(false)
         }
 
         override fun onError(error: Int) {
@@ -176,10 +204,13 @@ class SpeechRecognitionManager @Inject constructor(
             _isListening.value = false
             _rmsDb.value = 0f
             wakeWordCoordinator.setForegroundSpeechActive(false)
-            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            val best = matches?.firstOrNull()?.trim().orEmpty()
+            val matches = results
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
+                .orEmpty()
+            val best = matches.firstOrNull().orEmpty()
             if (best.isNotBlank()) {
-                _events.tryEmit(SpeechEvent.FinalResult(best))
+                _events.tryEmit(SpeechEvent.FinalResult(best, matches))
             } else {
                 _events.tryEmit(
                     SpeechEvent.Error(

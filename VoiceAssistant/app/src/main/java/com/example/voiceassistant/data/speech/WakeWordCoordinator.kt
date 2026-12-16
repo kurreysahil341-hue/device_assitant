@@ -25,6 +25,9 @@ class WakeWordCoordinator @Inject constructor() {
     private val _isForegroundSpeechActive = MutableStateFlow(false)
     val isForegroundSpeechActive: StateFlow<Boolean> = _isForegroundSpeechActive.asStateFlow()
 
+    private val _isForegroundBusy = MutableStateFlow(false)
+    val isForegroundBusy: StateFlow<Boolean> = _isForegroundBusy.asStateFlow()
+
     private val _isServiceRunning = MutableStateFlow(false)
     val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
 
@@ -42,6 +45,10 @@ class WakeWordCoordinator @Inject constructor() {
 
     fun setForegroundSpeechActive(active: Boolean) {
         _isForegroundSpeechActive.value = active
+    }
+
+    fun setForegroundBusy(busy: Boolean) {
+        _isForegroundBusy.value = busy
     }
 
     fun setServiceRunning(running: Boolean) {

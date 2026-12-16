@@ -31,6 +31,7 @@ import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -101,6 +102,7 @@ class VoiceAssistantViewModelTest {
         ttsManager = mockk(relaxed = true) {
             every { isSpeaking } returns ttsSpeakingFlow
             every { isAvailable } returns ttsAvailableFlow
+            every { speak(any(), any()) } returns true
         }
         deviceSecurityChecker = mockk {
             every { assess() } returns SecurityAssessment()
@@ -227,5 +229,20 @@ class VoiceAssistantViewModelTest {
         viewModel.handleCommandText("pickup")
         verify { offlineCommandRepository.answerIncomingCall(AssistantLanguage.ENGLISH) }
         assertTrue(!viewModel.uiState.value.isIncomingCallRinging)
+    }
+
+    @Test
+    fun `hands-free resumes listening when TTS speak fails even if engine reports available`() = runTest {
+        every { ttsManager.speak(any(), any()) } returns false
+        every { offlineCommandRepository.getTimeDate(AssistantLanguage.ENGLISH) } returns
+            CommandExecutionResult.SpokenResponse("It's 7:30 PM, Tue 15 Dec.", isOffline = true)
+
+        viewModel.startHandsFreeFromWake(
+            trailingCommand = "time kya hua",
+            hasRecordAudioPermission = true
+        )
+        advanceTimeBy(350)
+
+        verify { speechManager.startListening(AssistantLanguage.ENGLISH, any(), any()) }
     }
 }

@@ -160,6 +160,7 @@ export type CommandIntent =
   | { type: 'OpenSettings'; requiresInternet: false }
   | { type: 'OpenFiles'; requiresInternet: false }
   | { type: 'CheckNetworkStatus'; requiresInternet: false }
+  | { type: 'GetTimeDate'; requiresInternet: false }
   | { type: 'WebSearch'; query: string; engine: WebSearchEngine; requiresInternet: true }
   | { type: 'OpenUrl'; url: string; requiresInternet: true }
   | { type: 'AskAI'; prompt: string; requiresInternet: true }
