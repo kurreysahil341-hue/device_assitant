@@ -329,14 +329,14 @@ export function MainScreen({
               <Ear className="h-3.5 w-3.5" />
               <span>
                 {!settings.wakeWordEnabled
-                  ? pick(language, '"Hey Naina" Off', '"Hey Naina" बंद')
+                  ? pick(language, 'Wake-Up Mode: Off', 'वेक-अप मोड: बंद')
                   : !permissions.recordAudioGranted
-                    ? pick(language, 'Tap to enable "Hey Naina"', '"Hey Naina" चालू करने के लिए दबाएं')
+                    ? pick(language, 'Enable Wake-Up Mode (Hey Naina)', 'वेक-अप मोड चालू करें (Hey Naina)')
                     : isNainaSleeping
-                      ? pick(language, 'Paused • Say "Hey Naina on"', 'बंद • "Hey Naina on" बोलें')
+                      ? pick(language, 'Wake-Up Mode: Paused • Say "Hey Naina on"', 'वेक-अप मोड: बंद • "Hey Naina on" बोलें')
                       : isWakeListeningActive
-                        ? pick(language, '"Hey Naina" Active', '"Hey Naina" सक्रिय')
-                        : pick(language, '"Hey Naina" Standby', '"Hey Naina" तैयार')}
+                        ? pick(language, 'Wake-Up Mode: Active (Hey Naina)', 'वेक-अप मोड: सक्रिय (Hey Naina)')
+                        : pick(language, 'Wake-Up Mode: Ready (Hey Naina)', 'वेक-अप मोड: तैयार (Hey Naina)')}
               </span>
             </button>
 

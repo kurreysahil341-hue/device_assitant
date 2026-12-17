@@ -355,6 +355,7 @@ export class WebWakeWordListener {
   private recognition: SpeechRecognitionLike | null = null;
   private restartTimer: number | null = null;
   private partialWakeTimer: number | null = null;
+  private pendingWake: { trailingCommand: string } | null = null;
   private active = false;
   private permissionBlocked = false;
   private instanceSeq = 0;
@@ -383,6 +384,7 @@ export class WebWakeWordListener {
       }
 
       const mySeq = ++this.instanceSeq;
+      this.pendingWake = null;
       const recognition = new Ctor();
       recognition.lang = LANGUAGE_META[language].speechLocaleTag;
       recognition.interimResults = true;
@@ -414,6 +416,7 @@ export class WebWakeWordListener {
           if (!matchedWake) continue;
 
           if (res.isFinal) {
+            this.pendingWake = null;
             this.clearPartialTimer();
             this.stop(onRunningChange);
             onWakeDetected(matchedWake.trailingCommand);
@@ -421,29 +424,50 @@ export class WebWakeWordListener {
           }
 
           this.clearPartialTimer();
-          const capturedCommand = matchedWake.trailingCommand;
+          this.pendingWake = { trailingCommand: matchedWake.trailingCommand };
+          const waitMs = matchedWake.trailingCommand ? 520 : 260;
           this.partialWakeTimer = window.setTimeout(() => {
             if (!this.active || mySeq !== this.instanceSeq) return;
+            const captured = this.pendingWake?.trailingCommand ?? '';
+            this.pendingWake = null;
             this.stop(onRunningChange);
-            onWakeDetected(capturedCommand);
-          }, 750);
+            onWakeDetected(captured);
+          }, waitMs);
         }
       };
 
       recognition.onerror = (event) => {
         if (mySeq !== this.instanceSeq) return;
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          this.pendingWake = null;
           this.permissionBlocked = true;
           this.stop(onRunningChange);
+          return;
+        }
+        if (
+          this.pendingWake &&
+          (event.error === 'no-speech' || event.error === 'aborted' || event.error === 'audio-capture')
+        ) {
+          const captured = this.pendingWake.trailingCommand;
+          this.pendingWake = null;
+          this.stop(onRunningChange);
+          onWakeDetected(captured);
         }
       };
 
       recognition.onend = () => {
         if (mySeq !== this.instanceSeq) return;
         this.recognition = null;
+        if (this.pendingWake) {
+          const captured = this.pendingWake.trailingCommand;
+          this.pendingWake = null;
+          this.stop(onRunningChange);
+          onWakeDetected(captured);
+          return;
+        }
         if (this.active && !this.permissionBlocked) {
           this.clearTimer();
-          this.restartTimer = window.setTimeout(() => launch(), 550);
+          this.restartTimer = window.setTimeout(() => launch(), 150);
         } else {
           onRunningChange?.(false);
         }
@@ -456,7 +480,7 @@ export class WebWakeWordListener {
         this.recognition = null;
         if (this.active && !this.permissionBlocked) {
           this.clearTimer();
-          this.restartTimer = window.setTimeout(() => launch(), 750);
+          this.restartTimer = window.setTimeout(() => launch(), 400);
         } else {
           onRunningChange?.(false);
         }
@@ -464,7 +488,7 @@ export class WebWakeWordListener {
     };
 
     // Slight delay lets any previous SpeechRecognition.abort() release the browser mic cleanly
-    this.restartTimer = window.setTimeout(() => launch(), 220);
+    this.restartTimer = window.setTimeout(() => launch(), 120);
   }
 
   resetPermissionBlock(): void {
@@ -474,6 +498,7 @@ export class WebWakeWordListener {
   stop(onRunningChange?: (running: boolean) => void): void {
     this.active = false;
     this.instanceSeq++;
+    this.pendingWake = null;
     this.clearTimer();
     this.clearPartialTimer();
     if (this.recognition) {

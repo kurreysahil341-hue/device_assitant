@@ -1117,12 +1117,23 @@ export function App() {
             if (isNainaSleepingRef.current) {
               isNainaSleepingRef.current = false;
               setIsNainaSleeping(false);
+              handsFreeSessionRef.current = false;
+              setIsHandsFreeActive(false);
+              wakeListenerRef.current?.resetPermissionBlock();
+              playMicActivationChime();
               return;
             }
+            const nextEnabled = !settings.wakeWordEnabled;
             wakeListenerRef.current?.resetPermissionBlock();
+            if (nextEnabled) {
+              handsFreeSessionRef.current = false;
+              setIsHandsFreeActive(false);
+              wakeChimePlayedRef.current = false;
+              playMicActivationChime();
+            }
             updateSettings((prev) => ({
               ...prev,
-              wakeWordEnabled: !prev.wakeWordEnabled,
+              wakeWordEnabled: nextEnabled,
             }));
           }}
         />

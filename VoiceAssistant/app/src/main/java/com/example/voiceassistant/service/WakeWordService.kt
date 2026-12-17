@@ -88,6 +88,7 @@ class WakeWordService : Service() {
     private var isForegroundSpeechActive: Boolean = false
     private var isInPhoneCall: Boolean = false
     private var pendingPartialTrailing: String = ""
+    private var sawPartialWake: Boolean = false
 
     private val phoneStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -109,6 +110,7 @@ class WakeWordService : Service() {
         if (!isDestroyed && !isCommandListenMode && isWakeEnabled && !isForegroundSpeechActive && !isInPhoneCall) {
             val captured = pendingPartialTrailing
             pendingPartialTrailing = ""
+            sawPartialWake = false
             handleWakeWordTriggered(captured)
         }
     }
@@ -257,7 +259,7 @@ class WakeWordService : Service() {
                     bgPendingCall = null
                     pauseRecognizer()
                 } else if (wasForegroundBlocked || (!isListening && !isInPhoneCall)) {
-                    scheduleListen(delayMs = 400L)
+                    scheduleListen(delayMs = if (wasForegroundBlocked) 220L else 120L)
                 }
             }
         }
@@ -280,6 +282,7 @@ class WakeWordService : Service() {
         mainHandler.removeCallbacks(restartRunnable)
         mainHandler.removeCallbacks(partialWakeRunnable)
         pendingPartialTrailing = ""
+        sawPartialWake = false
         mainHandler.post {
             isListening = false
             try {
@@ -300,6 +303,9 @@ class WakeWordService : Service() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             return
         }
+
+        sawPartialWake = false
+        pendingPartialTrailing = ""
 
         try {
             // Destroy previous recognizer cleanly before creating a new one to avoid ERROR_RECOGNIZER_BUSY
@@ -328,7 +334,7 @@ class WakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
                 if (!isCommandListenMode) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
                 }
             }
 
@@ -338,13 +344,15 @@ class WakeWordService : Service() {
             isListening = false
             isCommandListenMode = false
             commandRetryCount = 0
+            sawPartialWake = false
+            pendingPartialTrailing = ""
             try {
                 speechRecognizer?.destroy()
             } catch (_: Exception) {
             } finally {
                 speechRecognizer = null
             }
-            scheduleListen(delayMs = 1200L)
+            scheduleListen(delayMs = 800L)
         }
     }
 
@@ -360,12 +368,26 @@ class WakeWordService : Service() {
 
         override fun onError(error: Int) {
             mainHandler.removeCallbacks(partialWakeRunnable)
+            val bufferedPartialWake = sawPartialWake
+            val bufferedTrailing = pendingPartialTrailing
             pendingPartialTrailing = ""
+            sawPartialWake = false
             isListening = false
+
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                 stopGracefully()
                 return
             }
+
+            // If we already heard the wake word in partial results before a timeout/no-match drop, activate immediately
+            if (!isCommandListenMode &&
+                bufferedPartialWake &&
+                (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+            ) {
+                handleWakeWordTriggered(bufferedTrailing)
+                return
+            }
+
             if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                 error == SpeechRecognizer.ERROR_AUDIO ||
                 error == SpeechRecognizer.ERROR_CLIENT
@@ -382,7 +404,7 @@ class WakeWordService : Service() {
             ) {
                 if (commandRetryCount < 1) {
                     commandRetryCount++
-                    scheduleListen(delayMs = 350L)
+                    scheduleListen(delayMs = 260L)
                     return
                 }
                 commandRetryCount = 0
@@ -392,10 +414,10 @@ class WakeWordService : Service() {
             }
             val retryDelay = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 700L
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 220L
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                SpeechRecognizer.ERROR_AUDIO -> 1100L
-                else -> 900L
+                SpeechRecognizer.ERROR_AUDIO -> 750L
+                else -> 500L
             }
             scheduleListen(delayMs = retryDelay)
         }
@@ -403,6 +425,7 @@ class WakeWordService : Service() {
         override fun onResults(results: Bundle?) {
             mainHandler.removeCallbacks(partialWakeRunnable)
             pendingPartialTrailing = ""
+            sawPartialWake = false
             isListening = false
             val candidates = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -416,7 +439,7 @@ class WakeWordService : Service() {
                     commandRetryCount = 0
                     bgPendingCall = null
                     bgIncomingCallPending = false
-                    scheduleListen(delayMs = 700L)
+                    scheduleListen(delayMs = 350L)
                 } else {
                     commandRetryCount = 0
                     executeBackgroundCommand(chosen)
@@ -432,7 +455,7 @@ class WakeWordService : Service() {
             if (wakeMatch != null) {
                 handleWakeWordTriggered(wakeMatch.trailingCommand)
             } else {
-                scheduleListen(delayMs = 550L)
+                scheduleListen(delayMs = 180L)
             }
         }
 
@@ -450,8 +473,9 @@ class WakeWordService : Service() {
                 .firstOrNull { it.matched } ?: return
 
             mainHandler.removeCallbacks(partialWakeRunnable)
+            sawPartialWake = true
             pendingPartialTrailing = match.trailingCommand
-            val debounceMs = if (match.trailingCommand.isBlank()) 800L else 1100L
+            val debounceMs = if (match.trailingCommand.isBlank()) 260L else 520L
             mainHandler.postDelayed(partialWakeRunnable, debounceMs)
         }
 
@@ -475,6 +499,7 @@ class WakeWordService : Service() {
         mainHandler.removeCallbacks(restartRunnable)
         mainHandler.removeCallbacks(partialWakeRunnable)
         pendingPartialTrailing = ""
+        sawPartialWake = false
         isListening = false
         try {
             speechRecognizer?.destroy()

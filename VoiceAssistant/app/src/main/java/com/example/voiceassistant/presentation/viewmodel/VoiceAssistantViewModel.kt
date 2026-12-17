@@ -852,10 +852,16 @@ class VoiceAssistantViewModel @Inject constructor(
     fun toggleWakeWord() {
         if (wakeWordCoordinator.isNainaSleeping.value) {
             wakeWordCoordinator.setNainaSleeping(false)
+            wakeWordCoordinator.playActivationChime()
             return
         }
+        val nextEnabled = !_uiState.value.settings.wakeWordEnabled
+        if (nextEnabled) {
+            wakeWordCoordinator.setNainaSleeping(false)
+            wakeWordCoordinator.playActivationChime()
+        }
         viewModelScope.launch {
-            settingsRepository.setWakeWordEnabled(!_uiState.value.settings.wakeWordEnabled)
+            settingsRepository.setWakeWordEnabled(nextEnabled)
         }
     }
 

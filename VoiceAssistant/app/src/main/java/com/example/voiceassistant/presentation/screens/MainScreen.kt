@@ -324,28 +324,28 @@ fun MainScreen(
                                 text = when {
                                     !uiState.settings.wakeWordEnabled -> pick(
                                         language,
-                                        "\"Hey Naina\" Off",
-                                        "\"Hey Naina\" बंद"
+                                        "Wake-Up Mode: Off",
+                                        "वेक-अप मोड: बंद"
                                     )
                                     !permissionState.snapshot.recordAudioGranted -> pick(
                                         language,
-                                        "Tap to enable \"Hey Naina\"",
-                                        "\"Hey Naina\" चालू करने के लिए दबाएं"
+                                        "Enable Wake-Up Mode (Hey Naina)",
+                                        "वेक-अप मोड चालू करें (Hey Naina)"
                                     )
                                     uiState.isNainaSleeping -> pick(
                                         language,
-                                        "Paused • Say \"Hey Naina on\"",
-                                        "बंद • \"Hey Naina on\" बोलें"
+                                        "Wake-Up Mode: Paused • Say \"Hey Naina on\"",
+                                        "वेक-अप मोड: बंद • \"Hey Naina on\" बोलें"
                                     )
                                     isWakeServiceRunning -> pick(
                                         language,
-                                        "\"Hey Naina\" Background Active",
-                                        "\"Hey Naina\" बैकग्राउंड सक्रिय"
+                                        "Wake-Up Mode: Active (Hey Naina)",
+                                        "वेक-अप मोड: सक्रिय (Hey Naina)"
                                     )
                                     else -> pick(
                                         language,
-                                        "\"Hey Naina\" Standby",
-                                        "\"Hey Naina\" तैयार"
+                                        "Wake-Up Mode: Ready (Hey Naina)",
+                                        "वेक-अप मोड: तैयार (Hey Naina)"
                                     )
                                 },
                                 style = MaterialTheme.typography.labelMedium,
