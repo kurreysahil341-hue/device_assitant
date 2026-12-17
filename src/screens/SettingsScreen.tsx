@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -71,6 +71,10 @@ export function SettingsScreen({
   const [contactNameInput, setContactNameInput] = useState('');
   const [contactPhoneInput, setContactPhoneInput] = useState('');
   const [contactError, setContactError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setUrlInput(settings.aiBackendUrl);
+  }, [settings.aiBackendUrl]);
 
   const feedbackMessage = (() => {
     switch (saveFeedback) {
@@ -293,6 +297,21 @@ export function SettingsScreen({
               {pick(language, 'Save HTTPS URL', 'HTTPS URL सहेजें')}
             </button>
 
+            {feedbackMessage &&
+              (saveFeedback === 'UrlSaved' || saveFeedback === 'InvalidHttpsUrl') && (
+                <p
+                  className="mt-2 text-xs font-semibold"
+                  style={{
+                    color:
+                      saveFeedback === 'InvalidHttpsUrl'
+                        ? 'var(--status-error)'
+                        : 'var(--md-primary)',
+                  }}
+                >
+                  {feedbackMessage}
+                </p>
+              )}
+
             <div className="relative mt-4">
               <Lock
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2"
@@ -356,20 +375,21 @@ export function SettingsScreen({
               )}
             </div>
 
-            {feedbackMessage && (
-              <p
-                className="mt-2 text-xs font-semibold"
-                style={{
-                  color:
-                    saveFeedback === 'InvalidHttpsUrl' ||
-                    saveFeedback === 'StorageUnavailable'
-                      ? 'var(--status-error)'
-                      : 'var(--md-primary)',
-                }}
-              >
-                {feedbackMessage}
-              </p>
-            )}
+            {feedbackMessage &&
+              saveFeedback !== 'UrlSaved' &&
+              saveFeedback !== 'InvalidHttpsUrl' && (
+                <p
+                  className="mt-2 text-xs font-semibold"
+                  style={{
+                    color:
+                      saveFeedback === 'StorageUnavailable'
+                        ? 'var(--status-error)'
+                        : 'var(--md-primary)',
+                  }}
+                >
+                  {feedbackMessage}
+                </p>
+              )}
           </SettingsSectionCard>
 
           {/* Appearance */}

@@ -239,9 +239,33 @@ fun SettingsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                val feedbackMessage = when (saveFeedback) {
+                    SecureSaveFeedback.Idle -> null
+                    SecureSaveFeedback.UrlSaved -> pick(language, "HTTPS URL saved securely.", "HTTPS URL सुरक्षित रूप से सहेजा गया।")
+                    SecureSaveFeedback.InvalidHttpsUrl -> pick(language, "Invalid URL. Must start with https:// and have a valid host.", "अमान्य URL। https:// से शुरू होना आवश्यक है।")
+                    SecureSaveFeedback.TokenSaved -> pick(language, "Token encrypted and saved.", "टोकन एन्क्रिप्ट करके सहेजा गया।")
+                    SecureSaveFeedback.SecretsCleared -> pick(language, "Stored secrets cleared.", "सहेजे गए सीक्रेट हटा दिए गए।")
+                    SecureSaveFeedback.StorageUnavailable -> pick(language, "Encrypted storage unavailable on this device.", "इस डिवाइस पर एन्क्रिप्टेड स्टोरेज उपलब्ध नहीं है।")
+                }
+
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(onClick = { onSaveBackendUrl(urlInput) }) {
                     Text(pick(language, "Save HTTPS URL", "HTTPS URL सहेजें"))
+                }
+                if (feedbackMessage != null &&
+                    (saveFeedback == SecureSaveFeedback.UrlSaved ||
+                        saveFeedback == SecureSaveFeedback.InvalidHttpsUrl)
+                ) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = feedbackMessage,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (saveFeedback == SecureSaveFeedback.InvalidHttpsUrl) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -291,22 +315,15 @@ fun SettingsScreen(
                     }
                 }
 
-                val feedbackMessage = when (saveFeedback) {
-                    SecureSaveFeedback.Idle -> null
-                    SecureSaveFeedback.UrlSaved -> pick(language, "HTTPS URL saved securely.", "HTTPS URL सुरक्षित रूप से सहेजा गया।")
-                    SecureSaveFeedback.InvalidHttpsUrl -> pick(language, "Invalid URL. Must start with https:// and have a valid host.", "अमान्य URL। https:// से शुरू होना आवश्यक है।")
-                    SecureSaveFeedback.TokenSaved -> pick(language, "Token encrypted and saved.", "टोकन एन्क्रिप्ट करके सहेजा गया।")
-                    SecureSaveFeedback.SecretsCleared -> pick(language, "Stored secrets cleared.", "सहेजे गए सीक्रेट हटा दिए गए।")
-                    SecureSaveFeedback.StorageUnavailable -> pick(language, "Encrypted storage unavailable on this device.", "इस डिवाइस पर एन्क्रिप्टेड स्टोरेज उपलब्ध नहीं है।")
-                }
-                if (feedbackMessage != null) {
+                if (feedbackMessage != null &&
+                    saveFeedback != SecureSaveFeedback.UrlSaved &&
+                    saveFeedback != SecureSaveFeedback.InvalidHttpsUrl
+                ) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = feedbackMessage,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (saveFeedback == SecureSaveFeedback.InvalidHttpsUrl ||
-                            saveFeedback == SecureSaveFeedback.StorageUnavailable
-                        ) {
+                        color = if (saveFeedback == SecureSaveFeedback.StorageUnavailable) {
                             MaterialTheme.colorScheme.error
                         } else {
                             MaterialTheme.colorScheme.primary

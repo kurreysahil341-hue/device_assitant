@@ -33,6 +33,7 @@ import {
   playMicActivationChime,
 } from './data/speechManagers';
 import { pick } from './utils/bilingualTextProvider';
+import { InputSanitizer } from './utils/inputSanitizer';
 import { MainScreen } from './screens/MainScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 
@@ -936,6 +937,11 @@ export function App() {
             updateSettings((prev) => ({ ...prev, preferredLanguage: lang }))
           }
           onSaveBackendUrl={(url) => {
+            const normalized = InputSanitizer.normalizeBackendUrlInput(url);
+            if (normalized && !InputSanitizer.validateHttpsUrl(normalized)) {
+              setSaveFeedback('InvalidHttpsUrl');
+              return;
+            }
             const ok = SecureStorageRepository.setAiBackendUrl(url);
             if (ok) {
               updateSettings((prev) => ({
@@ -943,10 +949,8 @@ export function App() {
                 aiBackendUrl: SecureStorageRepository.getAiBackendUrl(),
               }));
               setSaveFeedback('UrlSaved');
-            } else if (!securityAssessment.isSecureStorageAvailable) {
-              setSaveFeedback('StorageUnavailable');
             } else {
-              setSaveFeedback('InvalidHttpsUrl');
+              setSaveFeedback('StorageUnavailable');
             }
           }}
           onSaveAuthToken={(token) => {

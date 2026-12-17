@@ -126,9 +126,13 @@ export const SecureStorageRepository = {
   },
 
   setAiBackendUrl(url: string): boolean {
-    const validated = InputSanitizer.validateHttpsUrl(url);
-    if (!validated) return false;
+    const normalized = InputSanitizer.normalizeBackendUrlInput(url);
     const current = this.getSecrets();
+    if (!normalized) {
+      return safeWriteJson(SECRETS_KEY, { ...current, aiBackendUrl: '' });
+    }
+    const validated = InputSanitizer.validateHttpsUrl(normalized);
+    if (!validated) return false;
     return safeWriteJson(SECRETS_KEY, { ...current, aiBackendUrl: validated });
   },
 

@@ -54,12 +54,12 @@ class SecureStorageRepositoryImpl @Inject constructor(
 
     override fun saveAiBackendUrl(url: String): Boolean {
         val prefs = encryptedPrefs ?: return false
-        val trimmed = url.trim()
-        if (trimmed.isEmpty()) {
+        val normalized = InputSanitizer.normalizeBackendUrlInput(url)
+        if (normalized.isEmpty()) {
             prefs.edit().remove(KEY_AI_BACKEND_URL).apply()
             return true
         }
-        val validated = InputSanitizer.validateHttpsUrl(trimmed) ?: return false
+        val validated = InputSanitizer.validateHttpsUrl(normalized) ?: return false
         prefs.edit().putString(KEY_AI_BACKEND_URL, validated).apply()
         return true
     }

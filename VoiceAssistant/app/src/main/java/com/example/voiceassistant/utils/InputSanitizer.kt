@@ -13,6 +13,7 @@ object InputSanitizer {
     private const val MAX_QUERY_LENGTH = 250
     private const val MAX_URL_LENGTH = 2048
 
+    private val zeroWidthRegex = Regex("[\\u200B-\\u200D\\uFEFF]")
     private val controlCharsRegex = Regex("[\\u0000-\\u001F\\u007F]")
     private val multiSpaceRegex = Regex("\\s+")
     private val hostRegex = Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$")
@@ -43,11 +44,32 @@ object InputSanitizer {
     }
 
     /**
+     * Normalizes pasted backend URLs (e.g., Render links missing https:// or with stray whitespace)
+     * before strict HTTPS validation.
+     */
+    fun normalizeBackendUrlInput(rawUrl: String): String {
+        val cleaned = rawUrl
+            .replace(zeroWidthRegex, "")
+            .replace(controlCharsRegex, "")
+            .replace(multiSpaceRegex, "")
+        if (cleaned.isEmpty()) return ""
+        return when {
+            cleaned.startsWith("https://", ignoreCase = true) ||
+                cleaned.startsWith("http://", ignoreCase = true) -> cleaned
+            !cleaned.contains("://") && !cleaned.contains(":") -> "https://$cleaned"
+            else -> cleaned
+        }
+    }
+
+    /**
      * Validates strict HTTPS-only URLs (used for AI backend communication).
      * Rejects cleartext http://, embedded userInfo credentials, control chars, or invalid hosts.
      */
     fun validateHttpsUrl(rawUrl: String): String? {
-        val cleaned = rawUrl.replace(controlCharsRegex, "").trim()
+        val cleaned = rawUrl
+            .replace(zeroWidthRegex, "")
+            .replace(controlCharsRegex, "")
+            .trim()
         if (cleaned.isEmpty() || cleaned.length > MAX_URL_LENGTH || cleaned.any { it.isWhitespace() }) {
             return null
         }
