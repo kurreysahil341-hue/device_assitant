@@ -43,6 +43,9 @@ class WakeWordCoordinator @Inject constructor() {
     private val _isInPhoneCall = MutableStateFlow(false)
     val isInPhoneCall: StateFlow<Boolean> = _isInPhoneCall.asStateFlow()
 
+    private val _activeSessionUntilMs = MutableStateFlow(0L)
+    val activeSessionUntilMs: StateFlow<Long> = _activeSessionUntilMs.asStateFlow()
+
     fun setForegroundSpeechActive(active: Boolean) {
         _isForegroundSpeechActive.value = active
     }
@@ -71,6 +74,18 @@ class WakeWordCoordinator @Inject constructor() {
         _isInPhoneCall.value = inCall
     }
 
+    fun startOneHourSession(durationMs: Long = SESSION_DURATION_MS) {
+        _activeSessionUntilMs.value = System.currentTimeMillis() + durationMs
+    }
+
+    fun endActiveSession() {
+        _activeSessionUntilMs.value = 0L
+    }
+
+    fun isSessionActive(): Boolean {
+        return _activeSessionUntilMs.value > System.currentTimeMillis()
+    }
+
     fun notifyWakeWordDetected(trailingCommand: String, chimePlayed: Boolean = false) {
         _pendingWakeEvent.value = WakeActivationEvent(
             id = System.nanoTime(),
@@ -97,5 +112,9 @@ class WakeWordCoordinator @Inject constructor() {
             }, 300L)
         } catch (_: Throwable) {
         }
+    }
+
+    companion object {
+        const val SESSION_DURATION_MS: Long = 60L * 60L * 1000L
     }
 }

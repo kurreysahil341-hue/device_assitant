@@ -239,6 +239,48 @@ class OfflineCommandRepositoryImpl @Inject constructor(
                 }
             }
 
+            is CommandIntent.NavigatePlace -> {
+                val safeQuery = InputSanitizer.sanitizeQueryParam(intent.query)
+                val encoded = Uri.encode(safeQuery)
+                val navIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("google.navigation:q=$encoded&mode=d")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val fallbackWebIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$encoded&travelmode=driving&dir_action=navigate")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val launchIntent = when {
+                    systemAppResolver.isResolvable(navIntent) -> navIntent
+                    systemAppResolver.isResolvable(fallbackWebIntent) -> fallbackWebIntent
+                    else -> null
+                }
+                if (launchIntent == null) {
+                    CommandExecutionResult.Failure(
+                        message = pick(
+                            language,
+                            "Google Maps is not available on this device.",
+                            "इस डिवाइस पर गूगल मैप्स उपलब्ध नहीं है।"
+                        ),
+                        isOffline = false
+                    )
+                } else {
+                    CommandExecutionResult.SpokenResponse(
+                        message = pick(
+                            language,
+                            "Starting Google Maps navigation to $safeQuery.",
+                            "$safeQuery के लिए गूगल मैप्स नेविगेशन चालू कर रही हूँ।"
+                        ),
+                        isOffline = false,
+                        launchIntent = launchIntent
+                    )
+                }
+            }
+
             else -> CommandExecutionResult.Failure(
                 message = pick(language, "Unsupported command.", "कमांड सपोर्टेड नहीं है।"),
                 isOffline = false

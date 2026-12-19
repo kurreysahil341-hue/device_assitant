@@ -161,6 +161,8 @@ export type CommandIntent =
   | { type: 'OpenFiles'; requiresInternet: false }
   | { type: 'CheckNetworkStatus'; requiresInternet: false }
   | { type: 'GetTimeDate'; requiresInternet: false }
+  | { type: 'GetCreatorInfo'; requiresInternet: false }
+  | { type: 'NavigatePlace'; query: string; requiresInternet: true }
   | { type: 'WebSearch'; query: string; engine: WebSearchEngine; requiresInternet: true }
   | { type: 'OpenUrl'; url: string; requiresInternet: true }
   | { type: 'AskAI'; prompt: string; requiresInternet: true }
@@ -181,6 +183,21 @@ export interface ContactMatch {
   id: string;
   displayName: string;
   phoneNumbers: PhoneNumberEntry[];
+}
+
+export interface UserCoordinates {
+  lat: number;
+  lng: number;
+}
+
+export interface PlaceCandidate {
+  id: string;
+  displayName: string;
+  formattedAddress: string;
+  lat: number;
+  lng: number;
+  distanceKm: number | null;
+  navigationUrl: string;
 }
 
 export interface NetworkState {
@@ -236,6 +253,13 @@ export type CommandExecutionResult =
       query: string;
       matches: ContactMatch[];
       promptMessage: string;
+    }
+  | {
+      type: 'NeedsPlaceSelection';
+      query: string;
+      candidates: PlaceCandidate[];
+      promptMessage: string;
+      userCoords: UserCoordinates | null;
     }
   | {
       type: 'NeedsCallConfirmation';

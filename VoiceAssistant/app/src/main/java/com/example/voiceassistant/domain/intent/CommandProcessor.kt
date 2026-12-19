@@ -77,6 +77,12 @@ class CommandProcessor @Inject constructor() {
         parseOpenAppIntent(text, lower)?.let { return it }
 
         // 6. Web search intents (Google, YouTube, Maps)
+        if (isCreatorQuery(lower)) {
+            return CommandIntent.GetCreatorInfo
+        }
+
+        parseNavigationIntent(text, lower)?.let { return it }
+
         parseWebSearchIntent(text, lower)?.let { return it }
 
         // 7. General question or conversational query -> Online AI
@@ -281,8 +287,7 @@ class CommandProcessor @Inject constructor() {
         // Maps search
         val mapsPatterns = listOf(
             Regex("^(?:search\\s+)?(?:google\\s+)?maps\\s+(?:for\\s+)?(.+)$", RegexOption.IGNORE_CASE),
-            Regex("^search\\s+(.+?)\\s+on\\s+(?:google\\s+)?maps$", RegexOption.IGNORE_CASE),
-            Regex("^navigate\\s+to\\s+(.+)$", RegexOption.IGNORE_CASE)
+            Regex("^search\\s+(.+?)\\s+on\\s+(?:google\\s+)?maps$", RegexOption.IGNORE_CASE)
         )
         for (regex in mapsPatterns) {
             regex.matchEntire(original)?.let { match ->
@@ -311,6 +316,74 @@ class CommandProcessor @Inject constructor() {
             }
         }
 
+        return null
+    }
+
+    private fun isCreatorQuery(lower: String): Boolean {
+        val triggers = listOf(
+            "who made you", "who created you", "who built you", "who is your creator",
+            "app nirmata", "app maker", "developer name", "kisne banaya", "nirmata kaun",
+            "किसने बनाया", "ऐप निर्माता", "निर्माता कौन"
+        )
+        return triggers.any { lower.contains(it) }
+    }
+
+    private fun cleanNavigationPlaceQuery(raw: String): String {
+        return raw
+            .replace(Regex("^(?:to|for|mein|me|par|pe|on|in)\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:google\\s+maps?\\s+(?:mein|me|par|pe|on|in)\\s+)", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:maps?\\s+(?:mein|me|par|pe|on|in)\\s+)", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:गूगल\\s*मैप्स?\\s*(?:में|पर)\\s*)"), "")
+            .replace(Regex("^(?:मैप्स?\\s*(?:में|पर)\\s*)"), "")
+            .replace(
+                Regex(
+                    "\\s+(?:ka|ki|ke|ko|me|mein|par|pe|se|ka\\s+rasta|ka\\s+navigation|navigation|route|directions?|on\\s+google\\s+maps?|in\\s+google\\s+maps?|on\\s+maps?|please)$",
+                    RegexOption.IGNORE_CASE
+                ),
+                ""
+            )
+            .replace(Regex("\\s+(?:का|की|के|को|में|पर|नेविगेशन|रास्ता)$"), "")
+            .trimEnd('.', ',', '!', '?', '।')
+            .trim()
+    }
+
+    private fun parseNavigationIntent(original: String, lower: String): CommandIntent.NavigatePlace? {
+        val candidate = stripPolitePrefix(original)
+        if (urlRegex.containsMatchIn(candidate)) return null
+
+        val plainMapsOnly = Regex(
+            "^(?:open|launch|start|chalu\\s+karo|kholo|खोलो)\\s+(?:the\\s+)?(?:google\\s+)?(?:maps?|मैप्स|गूगल\\s*मैप्स)(?:\\s+(?:app|ऐप))?$",
+            RegexOption.IGNORE_CASE
+        )
+        if (plainMapsOnly.matches(lower)) return null
+
+        val patterns = listOf(
+            Regex("^(?:start\\s+|open\\s+|turn\\s+on\\s+)?navigation\\s+(?:to|for)\\s+(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^navigate\\s+(?:me\\s+)?(?:to\\s+)?(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:get\\s+|show\\s+|give\\s+)?directions?\\s+(?:to|for)\\s+(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:show\\s+|find\\s+)?route\\s+(?:to|for)\\s+(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:take|guide|drive)\\s+me\\s+(?:to\\s+)?(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^go\\s+to\\s+(.+?)\\s+(?:on|in)\\s+(?:google\\s+)?maps?$", RegexOption.IGNORE_CASE),
+            Regex("^(?:google\\s+)?maps?\\s+(?:mein|me|par|pe)\\s+(.+?)\\s+(?:ka\\s+)?(?:navigation|rasta|route)\\s*(?:chalu|on|start|lagao|laga\\s*do|batao|dikhao)?\\s*(?:karo|kar\\s*do)?$", RegexOption.IGNORE_CASE),
+            Regex("^(?:गूगल\\s*)?(?:मैप्स?|नक्शे?)\\s*(?:में|पर)\\s+(.+?)\\s+(?:का\\s+)?(?:नेविगेशन|रास्ता|रूट)\\s*(?:चालू|ऑन|लगा|बता|दिखा)?\\s*(?:करो|कर\\s*दो|दो|ओ)?$"),
+            Regex("^(?:google\\s+)?maps?\\s+(?:mein|me|par|pe)\\s+(.+?)\\s+(?:le\\s+chalo|navigate\\s+karo|lagao|laga\\s*do)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:गूगल\\s*)?(?:मैप्स?|नक्शे?)\\s*(?:में|पर)\\s+(.+?)\\s+(?:ले\\s*चलो|नेविगेट\\s*करो|लगाओ|लगा\\s*दो)$"),
+            Regex("^(.+?)\\s+(?:ka|ki)\\s+(?:navigation|route|rasta)\\s+(?:chalu|on|start|batao|dikhao|lagao|laga\\s*do)(?:\\s+karo|\\s+kar\\s*do)?$", RegexOption.IGNORE_CASE),
+            Regex("^(.+?)\\s+(?:navigation|navigate)\\s+(?:chalu|on|start|karo|kar\\s*do|lagao|laga\\s*do)$", RegexOption.IGNORE_CASE),
+            Regex("^(.+?)\\s+(?:का|की)\\s+(?:नेविगेशन|रास्ता|रूट)\\s+(?:चालू|ऑन|बताओ|दिखाओ|लगाओ|लगा\\s*दो)(?:\\s+करो|\\s+कर\\s*दो)?$"),
+            Regex("^(.+?)\\s+(?:नेविगेट|नेविगेशन)\\s+(?:करो|कर\\s*दो|चालू\\s*करो|ऑन\\s*करो)$"),
+            Regex("^(.+?)\\s+(?:le\\s+chalo|jaana\\s+hai|jana\\s+hai|jane\\s+ka\\s+rasta(?:\\s+batao|\\s+dikhao)?)$", RegexOption.IGNORE_CASE),
+            Regex("^(.+?)\\s+(?:ले\\s*चलो|जाना\\s*है|जाने\\s*का\\s*रास्ता(?:\\s*बताओ|\\s*दिखाओ)?)$")
+        )
+
+        for (regex in patterns) {
+            regex.matchEntire(candidate)?.let { match ->
+                val cleaned = cleanNavigationPlaceQuery(match.groupValues[1])
+                if (cleaned.isNotBlank() && !Regex("^(?:google\\s+)?maps?$", RegexOption.IGNORE_CASE).matches(cleaned)) {
+                    return CommandIntent.NavigatePlace(cleaned)
+                }
+            }
+        }
         return null
     }
 
@@ -413,23 +486,86 @@ class CommandProcessor @Inject constructor() {
             rawText: String,
             matches: List<ContactMatch>
         ): ContactMatch? {
-            val clean = InputSanitizer.sanitizeCommandText(rawText).lowercase()
+            val clean = InputSanitizer.sanitizeCommandText(rawText)
+                .lowercase()
+                .trimEnd('.', ',', '!', '?', '।')
+                .trim()
             if (clean.isBlank() || matches.isEmpty()) return null
 
+            val words = clean.split(Regex("\\s+")).filter { it.isNotEmpty() }
             val ordinalMatchers = listOf(
                 0 to listOf("1", "one", "first", "1st", "पहला", "एक", "pehla"),
                 1 to listOf("2", "two", "second", "2nd", "दूसरा", "दो", "doosra", "dusra"),
                 2 to listOf("3", "three", "third", "3rd", "तीसरा", "तीन", "teesra"),
                 3 to listOf("4", "four", "fourth", "4th", "चौथा", "चार", "chautha")
             )
-            val words = clean.split(Regex("\\s+"))
             for ((index, tokens) in ordinalMatchers) {
                 if (index < matches.size && tokens.any { clean == it || it in words }) {
                     return matches[index]
                 }
             }
 
-            return matches.firstOrNull { clean.contains(it.displayName.lowercase()) }
+            // 1. Exact full displayName match inside spoken text
+            matches.firstOrNull { clean.contains(it.displayName.trim().lowercase()) }?.let { return it }
+
+            // 2. Unique surname or distinguishing word match (e.g. "Sharma" vs "Verma")
+            val wordHits = matches.filter { match ->
+                val nameTokens = match.displayName.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
+                nameTokens.any { it in words }
+            }
+            if (wordHits.size == 1) return wordHits.first()
+            if (wordHits.size > 1) {
+                val scored = wordHits.map { match ->
+                    val nameTokens = match.displayName.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    match to nameTokens.count { it in words }
+                }.sortedByDescending { it.second }
+                if (scored[0].second > scored[1].second) return scored[0].first
+            }
+
+            // 3. Unique fuzzy / similar-spelling match (e.g. "Shrma" -> "Rahul Sharma")
+            val fuzzyScored = matches.mapNotNull { match ->
+                val nameNorm = match.displayName.trim().lowercase()
+                val nameTokens = nameNorm.split(Regex("\\s+")).filter { it.length >= 3 }
+                var best = Int.MAX_VALUE
+                for (w in words) {
+                    if (w.length < 3) continue
+                    val maxD = if (w.length >= 6) 2 else 1
+                    for (nt in nameTokens) {
+                        val d = levenshteinDistance(w, nt)
+                        if (d <= maxD && d < best) best = d
+                    }
+                }
+                val fullD = levenshteinDistance(clean, nameNorm)
+                val fullMax = if (nameNorm.length >= 6) 2 else 1
+                if (fullD <= fullMax && fullD < best) best = fullD
+                if (best != Int.MAX_VALUE) match to best else null
+            }.sortedBy { it.second }
+
+            if (fuzzyScored.size == 1) return fuzzyScored.first().first
+            if (fuzzyScored.size > 1 && fuzzyScored[0].second < fuzzyScored[1].second) {
+                return fuzzyScored[0].first
+            }
+
+            return null
+        }
+
+        fun levenshteinDistance(a: String, b: String): Int {
+            val m = a.length
+            val n = b.length
+            if (m == 0) return n
+            if (n == 0) return m
+            val prev = IntArray(n + 1) { it }
+            val curr = IntArray(n + 1)
+            for (i in 1..m) {
+                curr[0] = i
+                val ca = a[i - 1]
+                for (j in 1..n) {
+                    val cost = if (ca == b[j - 1]) 0 else 1
+                    curr[j] = minOf(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+                }
+                System.arraycopy(curr, 0, prev, 0, n + 1)
+            }
+            return prev[n]
         }
 
         fun isNainaOffCommand(rawText: String): Boolean {

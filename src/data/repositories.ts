@@ -13,6 +13,7 @@ import {
   LANGUAGE_META,
 } from '../domain/models';
 import { networkStatusMessage, pick } from '../utils/bilingualTextProvider';
+import { levenshteinDistance } from '../domain/commandProcessor';
 import { InputSanitizer } from '../utils/inputSanitizer';
 import { PhoneNumberValidator } from '../utils/phoneNumberValidator';
 
@@ -104,17 +105,34 @@ export const DeviceSecurityChecker = {
   },
 };
 
-interface StoredSecrets {
+const MAX_RESPONSE_BYTES = 65_536;
+
+// Keep optional Bearer tokens in JS memory only (never persisted in browser storage).
+let sessionAuthToken = '';
+
+interface StoredConfig {
   aiBackendUrl: string;
-  authToken: string;
+  authToken?: string;
 }
 
 export const SecureStorageRepository = {
-  getSecrets(): StoredSecrets {
-    return safeReadJson<StoredSecrets>(SECRETS_KEY, {
+  getSecrets(): { aiBackendUrl: string; authToken: string } {
+    const stored = safeReadJson<StoredConfig>(SECRETS_KEY, {
       aiBackendUrl: DEFAULT_AI_BACKEND_URL,
-      authToken: '',
     });
+    const validatedUrl = stored.aiBackendUrl
+      ? InputSanitizer.validateHttpsUrl(stored.aiBackendUrl) ?? ''
+      : DEFAULT_AI_BACKEND_URL;
+
+    // Actively scrub any legacy Bearer token that may have been persisted earlier
+    if (typeof stored.authToken === 'string' && stored.authToken.length > 0) {
+      safeWriteJson(SECRETS_KEY, { aiBackendUrl: validatedUrl });
+    }
+
+    return {
+      aiBackendUrl: validatedUrl,
+      authToken: sessionAuthToken,
+    };
   },
 
   getAiBackendUrl(): string {
@@ -122,29 +140,29 @@ export const SecureStorageRepository = {
   },
 
   getAiAuthToken(): string {
-    return this.getSecrets().authToken || '';
+    return sessionAuthToken;
   },
 
   setAiBackendUrl(url: string): boolean {
     const normalized = InputSanitizer.normalizeBackendUrlInput(url);
-    const current = this.getSecrets();
     if (!normalized) {
-      return safeWriteJson(SECRETS_KEY, { ...current, aiBackendUrl: '' });
+      return safeWriteJson(SECRETS_KEY, { aiBackendUrl: '' });
     }
     const validated = InputSanitizer.validateHttpsUrl(normalized);
     if (!validated) return false;
-    return safeWriteJson(SECRETS_KEY, { ...current, aiBackendUrl: validated });
+    return safeWriteJson(SECRETS_KEY, { aiBackendUrl: validated });
   },
 
   setAiAuthToken(token: string): boolean {
-    const clean = token.trim();
+    const clean = InputSanitizer.sanitizeBearerToken(token);
     if (!clean) return false;
-    const current = this.getSecrets();
-    return safeWriteJson(SECRETS_KEY, { ...current, authToken: clean });
+    sessionAuthToken = clean;
+    return true;
   },
 
   clearSecrets(): boolean {
-    return safeWriteJson(SECRETS_KEY, { aiBackendUrl: '', authToken: '' });
+    sessionAuthToken = '';
+    return safeWriteJson(SECRETS_KEY, { aiBackendUrl: '' });
   },
 };
 
@@ -176,11 +194,27 @@ export const SettingsRepository = {
 
 export const HistoryRepository = {
   load(): VoiceHistoryItem[] {
-    return safeReadJson<VoiceHistoryItem[]>(HISTORY_KEY, []);
+    const raw = safeReadJson<VoiceHistoryItem[]>(HISTORY_KEY, []);
+    if (!Array.isArray(raw)) return [];
+    return raw.slice(0, 50).map((item) => ({
+      ...item,
+      query: InputSanitizer.sanitizeCommandText(String(item?.query ?? '')),
+      response: InputSanitizer.sanitizeCommandText(String(item?.response ?? '')),
+      actionUrl: InputSanitizer.sanitizeActionHref(item?.actionUrl) ?? undefined,
+      actionLabel: item?.actionLabel
+        ? InputSanitizer.sanitizeQueryParam(String(item.actionLabel))
+        : undefined,
+    }));
   },
 
   save(items: VoiceHistoryItem[]): void {
-    safeWriteJson(HISTORY_KEY, items.slice(0, 50));
+    const sanitized = items.slice(0, 50).map((item) => ({
+      ...item,
+      query: InputSanitizer.sanitizeCommandText(item.query),
+      response: InputSanitizer.sanitizeCommandText(item.response),
+      actionUrl: InputSanitizer.sanitizeActionHref(item.actionUrl) ?? undefined,
+    }));
+    safeWriteJson(HISTORY_KEY, sanitized);
   },
 
   clear(): void {
@@ -261,8 +295,9 @@ export const ContactRepository = {
   },
 
   addContact(displayName: string, phoneNumber: string, label = 'Mobile'): ContactMatch[] {
-    const cleanName = displayName.trim();
+    const cleanName = InputSanitizer.sanitizeCommandText(displayName).slice(0, 80);
     const cleanNumber = phoneNumber.trim();
+    const cleanLabel = InputSanitizer.sanitizeQueryParam(label).slice(0, 30) || 'Mobile';
     if (!cleanName || !PhoneNumberValidator.isValid(cleanNumber)) {
       return this.getAll();
     }
@@ -271,7 +306,7 @@ export const ContactRepository = {
       {
         id: `c-${Date.now()}`,
         displayName: cleanName,
-        phoneNumbers: [{ number: cleanNumber, label: label.trim() || 'Mobile' }],
+        phoneNumbers: [{ number: cleanNumber, label: cleanLabel }],
       },
       ...current,
     ];
@@ -294,14 +329,59 @@ export const ContactRepository = {
     if (!hasReadPermission) {
       return { status: 'PermissionDenied' };
     }
-    const cleanQuery = query.trim().toLowerCase();
+    const cleanQuery = query.trim().toLowerCase().replace(/\s+/g, ' ');
     if (!cleanQuery) {
       return { status: 'Success', contacts: [] };
     }
-    const matches = this.getAll().filter((c) =>
-      c.displayName.toLowerCase().includes(cleanQuery)
+    const all = this.getAll();
+    const substringMatches = all.filter((c) =>
+      c.displayName.toLowerCase().replace(/\s+/g, ' ').includes(cleanQuery)
     );
-    return { status: 'Success', contacts: matches };
+    if (substringMatches.length > 0) {
+      return { status: 'Success', contacts: substringMatches };
+    }
+
+    // Fuzzy similar-spelling fallback (e.g. "Rahool" -> Rahul Sharma/Verma, "Rahul Shrma" -> Rahul Sharma)
+    const queryWords = cleanQuery.split(' ').filter((w) => w.length >= 2);
+    const fuzzyMatches = all
+      .map((c) => {
+        const normName = c.displayName.toLowerCase().replace(/\s+/g, ' ').trim();
+        const nameWords = normName.split(' ').filter(Boolean);
+        const fullDist = levenshteinDistance(cleanQuery, normName);
+        const fullThreshold = normName.length >= 6 ? 2 : 1;
+        let best = fullDist <= fullThreshold ? fullDist : Infinity;
+
+        if (queryWords.length === nameWords.length && queryWords.length > 1) {
+          let totalDist = 0;
+          let allClose = true;
+          for (let i = 0; i < queryWords.length; i++) {
+            const d = levenshteinDistance(queryWords[i], nameWords[i]);
+            const maxW = Math.max(queryWords[i].length, nameWords[i].length) >= 6 ? 2 : 1;
+            if (d > maxW) {
+              allClose = false;
+              break;
+            }
+            totalDist += d;
+          }
+          if (allClose && totalDist < best) best = totalDist;
+        }
+
+        for (const qw of queryWords) {
+          if (qw.length < 3) continue;
+          const maxW = qw.length >= 6 ? 2 : 1;
+          for (const nw of nameWords) {
+            if (nw.length < 3) continue;
+            const d = levenshteinDistance(qw, nw);
+            if (d <= maxW && d < best) best = d;
+          }
+        }
+        return { contact: c, dist: best };
+      })
+      .filter((entry) => Number.isFinite(entry.dist))
+      .sort((a, b) => a.dist - b.dist)
+      .map((entry) => entry.contact);
+
+    return { status: 'Success', contacts: fuzzyMatches };
   },
 };
 
@@ -576,6 +656,10 @@ export const OnlineAIRepository = {
           query: sanitizedQuery,
           language: LANGUAGE_META[language].speechLocaleTag,
         }),
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        cache: 'no-store',
         signal: controller.signal,
       });
 
@@ -590,20 +674,58 @@ export const OnlineAIRepository = {
         };
       }
 
-      const data = (await res.json()) as {
-        reply?: string;
-        response?: string;
-        answer?: string;
-        error?: string;
+      const contentType = res.headers.get('content-type') ?? '';
+      if (contentType && !contentType.toLowerCase().includes('application/json')) {
+        return {
+          ok: false,
+          userMessage: pick(
+            language,
+            'The AI server returned an unexpected response format.',
+            'AI सर्वर से अमान्य प्रारूप में उत्तर मिला।'
+          ),
+        };
+      }
+
+      const rawBody = await res.text();
+      if (rawBody.length > MAX_RESPONSE_BYTES) {
+        return {
+          ok: false,
+          userMessage: pick(
+            language,
+            'The AI server response exceeded the safe size limit.',
+            'AI सर्वर का उत्तर सुरक्षित आकार सीमा से अधिक है।'
+          ),
+        };
+      }
+
+      let data: {
+        reply?: unknown;
+        response?: unknown;
+        answer?: unknown;
+        error?: unknown;
       };
-      const replyText =
-        data.reply?.trim() || data.response?.trim() || data.answer?.trim() || '';
+      try {
+        data = JSON.parse(rawBody) as typeof data;
+      } catch {
+        return {
+          ok: false,
+          userMessage: pick(
+            language,
+            'The AI server returned invalid JSON.',
+            'AI सर्वर से अमान्य JSON उत्तर मिला।'
+          ),
+        };
+      }
+
+      const pickString = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+      const replyText = pickString(data.reply) || pickString(data.response) || pickString(data.answer);
+      const errorText = pickString(data.error);
 
       if (replyText) {
         return { ok: true, reply: InputSanitizer.sanitizeCommandText(replyText) };
       }
-      if (data.error?.trim()) {
-        return { ok: false, userMessage: InputSanitizer.sanitizeCommandText(data.error) };
+      if (errorText) {
+        return { ok: false, userMessage: InputSanitizer.sanitizeCommandText(errorText) };
       }
       return {
         ok: false,

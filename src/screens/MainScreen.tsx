@@ -9,6 +9,7 @@ import {
   PhoneOff,
   Send,
   Settings,
+  Square,
   Trash2,
 } from 'lucide-react';
 import {
@@ -20,10 +21,13 @@ import {
   PendingCallRequest,
   PermissionPromptState,
   PermissionStatusSnapshot,
+  PlaceCandidate,
   SecurityAssessment,
+  UserCoordinates,
   VoiceHistoryItem,
 } from '../domain/models';
 import { pick } from '../utils/bilingualTextProvider';
+import { InputSanitizer } from '../utils/inputSanitizer';
 import { AnimatedMicButton } from '../components/AnimatedMicButton';
 import { VoiceWaveform } from '../components/VoiceWaveform';
 import { AssistantStatusChip, NetworkStatusBanner } from '../components/NetworkStatusBanner';
@@ -33,6 +37,7 @@ import {
   CameraPreviewDialog,
   ContactSelectionSheet,
   PermissionRationaleDialog,
+  PlaceSelectionSheet,
 } from '../components/AssistantDialogs';
 
 interface MainScreenProps {
@@ -47,6 +52,11 @@ interface MainScreenProps {
   permissions: PermissionStatusSnapshot;
   activePermissionPrompt: PermissionPromptState | null;
   contactSelection: { query: string; matches: ContactMatch[] } | null;
+  placeSelection: {
+    query: string;
+    candidates: PlaceCandidate[];
+    userCoords: UserCoordinates | null;
+  } | null;
   pendingCallRequest: PendingCallRequest | null;
   cameraOpen: boolean;
   onMicClick: () => void;
@@ -59,6 +69,8 @@ interface MainScreenProps {
   onClearError: () => void;
   onContactSelected: (displayName: string, phoneNumber: string) => void;
   onDismissContactSheet: () => void;
+  onPlaceSelected: (place: PlaceCandidate) => void;
+  onDismissPlaceSheet: () => void;
   onConfirmDirectCall: () => void;
   onOpenDialerFallback: () => void;
   onRequestCallPermission: () => void;
@@ -69,10 +81,12 @@ interface MainScreenProps {
   onDismissCamera: () => void;
   isWakeListeningActive: boolean;
   isNainaSleeping?: boolean;
+  sessionRemainingLabel?: string;
   incomingCallRinging?: boolean;
   onSimulateIncomingCall?: () => void;
   onAnswerIncomingCall?: () => void;
   onRejectIncomingCall?: () => void;
+  onStopAssistant?: () => void;
   onToggleWakeWord: () => void;
 }
 
@@ -88,6 +102,7 @@ export function MainScreen({
   permissions,
   activePermissionPrompt,
   contactSelection,
+  placeSelection,
   pendingCallRequest,
   cameraOpen,
   onMicClick,
@@ -100,6 +115,8 @@ export function MainScreen({
   onClearError,
   onContactSelected,
   onDismissContactSheet,
+  onPlaceSelected,
+  onDismissPlaceSheet,
   onConfirmDirectCall,
   onOpenDialerFallback,
   onRequestCallPermission,
@@ -110,18 +127,22 @@ export function MainScreen({
   onDismissCamera,
   isWakeListeningActive,
   isNainaSleeping = false,
+  sessionRemainingLabel = '',
   incomingCallRinging = false,
   onSimulateIncomingCall,
   onAnswerIncomingCall,
   onRejectIncomingCall,
+  onStopAssistant,
   onToggleWakeWord,
 }: MainScreenProps) {
   const [commandInput, setCommandInput] = useState('');
   const language: AssistantLanguage = settings.preferredLanguage;
+  const safeLastActionUrl = InputSanitizer.sanitizeActionHref(lastActionUrl);
 
   const quickSuggestions =
     language === 'HINDI'
       ? [
+          'रायपुर ले चलो',
           'इंटरनेट चेक करो',
           'कैमरा खोलो',
           'यूट्यूब खोलो',
@@ -129,6 +150,7 @@ export function MainScreen({
           'सेटिंग्स खोलो',
         ]
       : [
+          'Navigate to Raipur',
           'Is internet connected',
           'Open camera',
           'Open YouTube',
@@ -307,38 +329,64 @@ export function MainScreen({
               language={language}
             />
 
-            <button
-              type="button"
-              onClick={onToggleWakeWord}
-              className="mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-opacity hover:opacity-85 cursor-pointer"
-              style={{
-                backgroundColor:
-                  settings.wakeWordEnabled &&
-                  permissions.recordAudioGranted &&
-                  !isNainaSleeping
-                    ? 'var(--md-secondary-container)'
-                    : 'var(--md-surface-variant)',
-                color:
-                  settings.wakeWordEnabled &&
-                  permissions.recordAudioGranted &&
-                  !isNainaSleeping
-                    ? 'var(--md-on-secondary-container)'
-                    : 'var(--md-on-surface-variant)',
-              }}
-            >
-              <Ear className="h-3.5 w-3.5" />
-              <span>
-                {!settings.wakeWordEnabled
-                  ? pick(language, 'Wake-Up Mode: Off', 'वेक-अप मोड: बंद')
-                  : !permissions.recordAudioGranted
-                    ? pick(language, 'Enable Wake-Up Mode (Hey Naina)', 'वेक-अप मोड चालू करें (Hey Naina)')
-                    : isNainaSleeping
-                      ? pick(language, 'Wake-Up Mode: Paused • Say "Hey Naina on"', 'वेक-अप मोड: बंद • "Hey Naina on" बोलें')
-                      : isWakeListeningActive
-                        ? pick(language, 'Wake-Up Mode: Active (Hey Naina)', 'वेक-अप मोड: सक्रिय (Hey Naina)')
-                        : pick(language, 'Wake-Up Mode: Ready (Hey Naina)', 'वेक-अप मोड: तैयार (Hey Naina)')}
-              </span>
-            </button>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onToggleWakeWord}
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-opacity hover:opacity-85 cursor-pointer"
+                style={{
+                  backgroundColor:
+                    settings.wakeWordEnabled &&
+                    permissions.recordAudioGranted &&
+                    !isNainaSleeping
+                      ? 'var(--md-secondary-container)'
+                      : 'var(--md-surface-variant)',
+                  color:
+                    settings.wakeWordEnabled &&
+                    permissions.recordAudioGranted &&
+                    !isNainaSleeping
+                      ? 'var(--md-on-secondary-container)'
+                      : 'var(--md-on-surface-variant)',
+                }}
+              >
+                <Ear className="h-3.5 w-3.5" />
+                <span>
+                  {!settings.wakeWordEnabled
+                    ? pick(language, 'Wake-Up Mode: Off', 'वेक-अप मोड: बंद')
+                    : !permissions.recordAudioGranted
+                      ? pick(language, 'Enable Wake-Up Mode (Hey Naina)', 'वेक-अप मोड चालू करें (Hey Naina)')
+                      : isNainaSleeping
+                        ? pick(language, 'Wake-Up Mode: Paused • Say "Hey Naina on"', 'वेक-अप मोड: बंद • "Hey Naina on" बोलें')
+                        : sessionRemainingLabel
+                          ? pick(
+                              language,
+                              `Active • ${sessionRemainingLabel} left`,
+                              `सक्रिय • ${sessionRemainingLabel} बाकी`
+                            )
+                          : isWakeListeningActive
+                            ? pick(language, 'Wake-Up Mode: Active (Hey Naina)', 'वेक-अप मोड: सक्रिय (Hey Naina)')
+                            : pick(language, 'Wake-Up Mode: Ready (Hey Naina)', 'वेक-अप मोड: तैयार (Hey Naina)')}
+                </span>
+              </button>
+
+              {onStopAssistant &&
+                (settings.wakeWordEnabled ||
+                  Boolean(sessionRemainingLabel) ||
+                  status.type === 'Listening' ||
+                  status.type === 'Speaking') && (
+                  <button
+                    type="button"
+                    onClick={onStopAssistant}
+                    className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold text-white transition-opacity hover:opacity-90 cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--status-error)',
+                    }}
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>{pick(language, 'Stop', 'बंद करें')}</span>
+                  </button>
+                )}
+            </div>
 
             <div className="mt-3">
               <AnimatedMicButton
@@ -361,9 +409,9 @@ export function MainScreen({
               {promptHeadline}
             </p>
 
-            {lastActionUrl && status.type !== 'Error' && (
+            {safeLastActionUrl && status.type !== 'Error' && (
               <a
-                href={lastActionUrl}
+                href={safeLastActionUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="mt-2.5 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-85"
@@ -444,6 +492,7 @@ export function MainScreen({
         <form onSubmit={handleFormSubmit} className="mt-2.5 flex items-center gap-2">
           <input
             type="text"
+            maxLength={500}
             value={commandInput}
             onChange={(e) => setCommandInput(e.target.value)}
             placeholder={pick(
@@ -515,6 +564,17 @@ export function MainScreen({
             ))}
           </div>
         )}
+
+        <footer
+          className="mt-auto pt-4 text-center text-xs font-semibold"
+          style={{ color: 'var(--md-on-surface-variant)' }}
+        >
+          {pick(
+            language,
+            'App Nirmata: Sahil Kurrey',
+            'ऐप निर्माता: Sahil Kurrey'
+          )}
+        </footer>
       </div>
 
       {/* Contact Disambiguation Sheet */}
@@ -525,6 +585,18 @@ export function MainScreen({
           language={language}
           onSelectNumber={onContactSelected}
           onDismiss={onDismissContactSheet}
+        />
+      )}
+
+      {/* Place Disambiguation Sheet (Google Maps Navigation) */}
+      {placeSelection && (
+        <PlaceSelectionSheet
+          query={placeSelection.query}
+          candidates={placeSelection.candidates}
+          userCoords={placeSelection.userCoords}
+          language={language}
+          onSelectPlace={onPlaceSelected}
+          onDismiss={onDismissPlaceSheet}
         />
       )}
 

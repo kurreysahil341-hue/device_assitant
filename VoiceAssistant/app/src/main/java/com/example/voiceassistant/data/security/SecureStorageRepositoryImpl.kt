@@ -75,7 +75,12 @@ class SecureStorageRepositoryImpl @Inject constructor(
             prefs.edit().remove(KEY_AI_AUTH_TOKEN).apply()
             return true
         }
-        if (sanitized.any { it.isISOControl() }) return false
+        if (
+            sanitized.length > MAX_TOKEN_LENGTH ||
+            sanitized.any { it.isISOControl() || it.isWhitespace() }
+        ) {
+            return false
+        }
         prefs.edit().putString(KEY_AI_AUTH_TOKEN, sanitized).apply()
         return true
     }
@@ -94,5 +99,6 @@ class SecureStorageRepositoryImpl @Inject constructor(
         const val SECURE_PREFS_FILE = "aether_voice_encrypted_prefs"
         const val KEY_AI_BACKEND_URL = "ai_backend_url"
         const val KEY_AI_AUTH_TOKEN = "ai_auth_token"
+        const val MAX_TOKEN_LENGTH = 4096
     }
 }

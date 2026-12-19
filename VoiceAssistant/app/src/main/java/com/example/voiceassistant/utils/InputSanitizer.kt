@@ -17,6 +17,23 @@ object InputSanitizer {
     private val controlCharsRegex = Regex("[\\u0000-\\u001F\\u007F]")
     private val multiSpaceRegex = Regex("\\s+")
     private val hostRegex = Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$")
+    private val ipv4Regex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+    private fun isDisallowedHost(host: String): Boolean {
+        val lower = host.lowercase().trimEnd('.')
+        if (lower.isEmpty()) return true
+        if (
+            lower == "localhost" ||
+            lower.endsWith(".localhost") ||
+            lower.endsWith(".local") ||
+            lower.endsWith(".internal") ||
+            lower.endsWith(".home.arpa") ||
+            lower.contains(':')
+        ) {
+            return true
+        }
+        return ipv4Regex.matches(lower)
+    }
 
     private val dangerousIntentFlags =
         Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -81,6 +98,7 @@ object InputSanitizer {
             if (!uri.userInfo.isNullOrEmpty()) return null
             val host = uri.host ?: return null
             if (!hostRegex.matches(host)) return null
+            if (isDisallowedHost(host)) return null
             uri.toASCIIString()
         } catch (_: URISyntaxException) {
             null
@@ -133,8 +151,14 @@ object InputSanitizer {
 
             Intent.ACTION_VIEW -> {
                 val scheme = data?.scheme?.lowercase() ?: return false
-                if (scheme != "https" && scheme != "geo") return false
+                if (scheme != "https" && scheme != "geo" && scheme != "google.navigation") return false
                 if (scheme == "https" && validateHttpsUrl(data.toString()) == null) return false
+                if (scheme == "google.navigation") {
+                    val ssp = data.schemeSpecificPart.orEmpty()
+                    if (!ssp.startsWith("q=") || ssp.length > 500 || ssp.any { it.isISOControl() }) {
+                        return false
+                    }
+                }
             }
         }
 

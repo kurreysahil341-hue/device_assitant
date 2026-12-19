@@ -67,6 +67,16 @@ class ExecuteCommandUseCase @Inject constructor(
 
             CommandIntent.GetTimeDate -> offlineCommandRepository.getTimeDate(language)
 
+            is CommandIntent.GetCreatorInfo -> CommandExecutionResult.SpokenResponse(
+                message = pick(
+                    language,
+                    "App Nirmata: Sahil Kurrey. I can call contacts, start Google Maps navigation, open apps, check time and internet, and answer online questions.",
+                    "ऐप निर्माता: Sahil Kurrey। मैं कॉल लगाने, गूगल मैप्स नेविगेशन चालू करने, ऐप्स खोलने, समय और इंटरनेट बताने और ऑनलाइन सवालों के जवाब देने में मदद कर सकती हूँ।"
+                ),
+                isOffline = true
+            )
+
+            is CommandIntent.NavigatePlace,
             is CommandIntent.WebSearch,
             is CommandIntent.OpenUrl -> {
                 if (networkState.isOffline) {
@@ -189,6 +199,11 @@ class ExecuteCommandUseCase @Inject constructor(
 
             is ContactSearchResult.Success -> {
                 val matches = searchResult.contacts
+                val normQuery = query.lowercase().replace(Regex("\\s+"), " ").trim()
+                val exactFullMatches = matches.filter {
+                    it.displayName.lowercase().replace(Regex("\\s+"), " ").trim() == normQuery
+                }
+
                 if (matches.isEmpty()) {
                     CommandExecutionResult.Failure(
                         message = pick(
@@ -198,6 +213,46 @@ class ExecuteCommandUseCase @Inject constructor(
                         ),
                         isOffline = true
                     )
+                } else if (exactFullMatches.size == 1 && exactFullMatches.first().phoneNumbers.size == 1) {
+                    // Exact saved full name match with single phone number -> call immediately!
+                    val contact = exactFullMatches.first()
+                    val number = contact.phoneNumbers.firstOrNull()?.number.orEmpty()
+                    if (!PhoneNumberValidator.isValid(number)) {
+                        CommandExecutionResult.Failure(
+                            message = pick(
+                                language,
+                                "Invalid number.",
+                                "नंबर गलत है।"
+                            ),
+                            isOffline = true
+                        )
+                    } else {
+                        val normalized = PhoneNumberValidator.normalize(number)
+                        val useDirectCall = settingsRepository.settings.value.preferDirectCall &&
+                            offlineCommandRepository.hasCallPhonePermission()
+                        val callIntent = offlineCommandRepository.buildCallIntent(
+                            phoneNumber = normalized,
+                            useDirectCall = useDirectCall
+                        )
+                        val spoken = if (useDirectCall) {
+                            pick(
+                                language,
+                                "Calling ${contact.displayName}.",
+                                "${contact.displayName} को कॉल कर रही हूँ।"
+                            )
+                        } else {
+                            pick(
+                                language,
+                                "Opening dialer for ${contact.displayName}.",
+                                "${contact.displayName} के लिए डायलर खोल रही हूँ।"
+                            )
+                        }
+                        CommandExecutionResult.SpokenResponse(
+                            message = spoken,
+                            isOffline = true,
+                            launchIntent = callIntent
+                        )
+                    }
                 } else if (matches.size > 1 || matches.first().phoneNumbers.size > 1) {
                     CommandExecutionResult.NeedsContactSelection(
                         query = query,
@@ -222,17 +277,29 @@ class ExecuteCommandUseCase @Inject constructor(
                         )
                     } else {
                         val hasPermission = offlineCommandRepository.hasCallPhonePermission()
+                        val isSubstring = contact.displayName
+                            .lowercase()
+                            .replace(Regex("\\s+"), " ")
+                            .contains(normQuery)
                         CommandExecutionResult.NeedsCallConfirmation(
                             request = PendingCallRequest(
                                 displayName = contact.displayName,
                                 phoneNumber = PhoneNumberValidator.normalize(number),
                                 hasCallPermission = hasPermission
                             ),
-                            promptMessage = pick(
-                                language,
-                                "Call ${contact.displayName}?",
-                                "${contact.displayName} को कॉल करूँ?"
-                            )
+                            promptMessage = if (isSubstring) {
+                                pick(
+                                    language,
+                                    "Call ${contact.displayName}?",
+                                    "${contact.displayName} को कॉल करूँ?"
+                                )
+                            } else {
+                                pick(
+                                    language,
+                                    "Did you mean ${contact.displayName}?",
+                                    "क्या आपका मतलब ${contact.displayName} है?"
+                                )
+                            }
                         )
                     }
                 }

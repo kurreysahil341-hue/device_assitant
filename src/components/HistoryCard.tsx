@@ -1,6 +1,7 @@
 import { ExternalLink } from 'lucide-react';
 import { AssistantLanguage, VoiceHistoryItem } from '../domain/models';
 import { pick } from '../utils/bilingualTextProvider';
+import { InputSanitizer } from '../utils/inputSanitizer';
 
 interface HistoryCardProps {
   item: VoiceHistoryItem;
@@ -8,6 +9,7 @@ interface HistoryCardProps {
 }
 
 export function HistoryCard({ item, language }: HistoryCardProps) {
+  const safeActionUrl = InputSanitizer.sanitizeActionHref(item.actionUrl);
   const timeText = new Date(item.timestampMillis).toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
@@ -69,9 +71,9 @@ export function HistoryCard({ item, language }: HistoryCardProps) {
         {item.response}
       </p>
 
-      {item.actionUrl && (
+      {safeActionUrl && (
         <a
-          href={item.actionUrl}
+          href={safeActionUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-opacity hover:opacity-85"

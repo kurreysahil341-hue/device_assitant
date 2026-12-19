@@ -99,7 +99,6 @@ class OnlineAIRepositoryImpl @Inject constructor(
 
         return@withContext try {
             okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     return@use OnlineAIResult.Failure(
                         pick(
@@ -109,6 +108,36 @@ class OnlineAIRepositoryImpl @Inject constructor(
                         )
                     )
                 }
+
+                val body = response.body ?: return@use OnlineAIResult.Failure(
+                    pick(
+                        language,
+                        "Received an empty response from the AI service.",
+                        "AI सेवा से खाली उत्तर मिला।"
+                    )
+                )
+                val subtype = body.contentType()?.subtype?.lowercase()
+                if (subtype != null && !subtype.contains("json")) {
+                    return@use OnlineAIResult.Failure(
+                        pick(
+                            language,
+                            "The AI server returned an unexpected response format.",
+                            "AI सर्वर से अमान्य प्रारूप में उत्तर मिला।"
+                        )
+                    )
+                }
+
+                val source = body.source()
+                if (source.request(MAX_RESPONSE_BYTES + 1L)) {
+                    return@use OnlineAIResult.Failure(
+                        pick(
+                            language,
+                            "The AI server response exceeded the safe size limit.",
+                            "AI सर्वर का उत्तर सुरक्षित आकार सीमा से अधिक है।"
+                        )
+                    )
+                }
+                val rawBody = source.buffer.readUtf8()
 
                 val parsed = runCatching {
                     json.decodeFromString(AiProxyResponse.serializer(), rawBody)
@@ -157,5 +186,9 @@ class OnlineAIRepositoryImpl @Inject constructor(
                 )
             )
         }
+    }
+
+    private companion object {
+        const val MAX_RESPONSE_BYTES = 65_536L
     }
 }

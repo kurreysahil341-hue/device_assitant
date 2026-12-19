@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { APIProvider, useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
   AssistantLanguage,
   AssistantSettings,
@@ -10,7 +11,9 @@ import {
   PermissionName,
   PermissionPromptState,
   PermissionStatusSnapshot,
+  PlaceCandidate,
   SecureSaveFeedback,
+  UserCoordinates,
   VoiceHistoryItem,
 } from './domain/models';
 import { CommandProcessor } from './domain/commandProcessor';
@@ -34,8 +37,42 @@ import {
 } from './data/speechManagers';
 import { pick } from './utils/bilingualTextProvider';
 import { InputSanitizer } from './utils/inputSanitizer';
+import {
+  MAPS_API_KEY,
+  extractShortArea,
+  formatDistanceLabel,
+} from './utils/mapsNavigation';
 import { MainScreen } from './screens/MainScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
+
+function openSafeExternalLink(url: string | undefined): void {
+  const safeUrl = InputSanitizer.sanitizeActionHref(url);
+  if (!safeUrl || typeof document === 'undefined') return;
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = safeUrl;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  } catch {
+    // Fallback link button remains visible on screen
+  }
+}
+
+function PlacesLibBridge({
+  onReady,
+}: {
+  onReady: (lib: google.maps.PlacesLibrary | null) => void;
+}) {
+  const placesLib = useMapsLibrary('places');
+  useEffect(() => {
+    onReady(placesLib ?? null);
+  }, [onReady, placesLib]);
+  return null;
+}
 
 function buildPermissionPrompt(
   permission: PermissionName,
@@ -90,6 +127,58 @@ function buildPermissionPrompt(
 }
 
 export function App() {
+  const [placesLib, setPlacesLib] = useState<google.maps.PlacesLibrary | null>(null);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
+  const handlePlacesReady = useCallback((lib: google.maps.PlacesLibrary | null) => {
+    setPlacesLib(lib);
+  }, []);
+
+  const content = (
+    <>
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+      <AetherVoiceApp placesLib={placesLib} />
+    </>
+  );
+
+  if (!MAPS_API_KEY) {
+    return content;
+  }
+
+  return (
+    <APIProvider apiKey={MAPS_API_KEY} region="IN">
+      <PlacesLibBridge onReady={handlePlacesReady} />
+      {content}
+    </APIProvider>
+  );
+}
+
+function AetherVoiceApp({
+  placesLib,
+}: {
+  placesLib: google.maps.PlacesLibrary | null;
+}) {
   const [route, setRoute] = useState<'main' | 'settings'>('main');
   const [settings, setSettings] = useState<AssistantSettings>(() => SettingsRepository.load());
   const [history, setHistory] = useState<VoiceHistoryItem[]>(() => HistoryRepository.load());
@@ -109,6 +198,11 @@ export function App() {
     query: string;
     matches: ContactMatch[];
   } | null>(null);
+  const [placeSelection, setPlaceSelection] = useState<{
+    query: string;
+    candidates: PlaceCandidate[];
+    userCoords: UserCoordinates | null;
+  } | null>(null);
   const [pendingCallRequest, setPendingCallRequest] = useState<PendingCallRequest | null>(
     null
   );
@@ -120,10 +214,13 @@ export function App() {
   const [isHandsFreeActive, setIsHandsFreeActive] = useState(false);
   const [isNainaSleeping, setIsNainaSleeping] = useState(false);
   const [incomingCallRinging, setIncomingCallRinging] = useState(false);
+  const [sessionRemainingLabel, setSessionRemainingLabel] = useState('');
   const [securityAssessment] = useState(() => DeviceSecurityChecker.assess());
 
+  const SESSION_DURATION_MS = 60 * 60 * 1000;
   const lastPendingCallQueryRef = useRef<string | null>(null);
   const handsFreeSessionRef = useRef(false);
+  const activeSessionUntilRef = useRef<number>(0);
   const wakeChimePlayedRef = useRef(false);
   const isNainaSleepingRef = useRef(false);
   const incomingCallRingingRef = useRef(false);
@@ -169,6 +266,35 @@ export function App() {
       window.removeEventListener('offline', syncNetwork);
     };
   }, [simulatedOffline]);
+
+  // 1-hour active session countdown ticker (stops automatically after 60 mins)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const until = activeSessionUntilRef.current;
+      if (until <= 0) {
+        setSessionRemainingLabel((cur) => (cur ? '' : cur));
+        return;
+      }
+      const leftMs = until - Date.now();
+      if (leftMs <= 0) {
+        activeSessionUntilRef.current = 0;
+        handsFreeSessionRef.current = false;
+        wakeChimePlayedRef.current = false;
+        setIsHandsFreeActive(false);
+        setSessionRemainingLabel('');
+        speechControllerRef.current?.cancel();
+        setStatus((cur) => (cur.type === 'Listening' ? { type: 'Idle' } : cur));
+        return;
+      }
+      const totalSec = Math.ceil(leftMs / 1000);
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      setSessionRemainingLabel(
+        `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+      );
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Cleanup speech on unmount
   useEffect(() => {
@@ -273,6 +399,11 @@ export function App() {
             setCameraOpen(true);
           } else if (result.inAppAction === 'FILES') {
             fileInputRef.current?.click();
+          } else if (
+            result.actionUrl &&
+            result.actionUrl.startsWith('https://www.google.com/maps/dir/')
+          ) {
+            openSafeExternalLink(result.actionUrl);
           }
           break;
         }
@@ -287,7 +418,35 @@ export function App() {
           setLastResponseText(voicePrompt);
           setLastActionUrl(undefined);
           setLastActionLabel(undefined);
+          setPlaceSelection(null);
           setContactSelection({ query: result.query, matches: result.matches });
+          handsFreeSessionRef.current = permissions.recordAudioGranted;
+          setIsHandsFreeActive(permissions.recordAudioGranted);
+          speakResponse(voicePrompt, language, { continueHandsFree: true });
+          break;
+        }
+
+        case 'NeedsPlaceSelection': {
+          setStatus({ type: 'Idle' });
+          const voiceList = result.candidates
+            .slice(0, 3)
+            .map((place, i) => {
+              const area = extractShortArea(place.formattedAddress, place.displayName);
+              const dist = formatDistanceLabel(place.distanceKm, language);
+              const extra = [area, dist].filter(Boolean).join(', ');
+              return extra ? `${i + 1} ${place.displayName} (${extra})` : `${i + 1} ${place.displayName}`;
+            })
+            .join(', ');
+          const voicePrompt = `${result.promptMessage} ${voiceList}`;
+          setLastResponseText(voicePrompt);
+          setLastActionUrl(undefined);
+          setLastActionLabel(undefined);
+          setContactSelection(null);
+          setPlaceSelection({
+            query: result.query,
+            candidates: result.candidates,
+            userCoords: result.userCoords,
+          });
           handsFreeSessionRef.current = permissions.recordAudioGranted;
           setIsHandsFreeActive(permissions.recordAudioGranted);
           speakResponse(voicePrompt, language, { continueHandsFree: true });
@@ -358,14 +517,12 @@ export function App() {
     [appendHistory, permissions.recordAudioGranted, settings.autoSpeakResponses, speakResponse]
   );
 
-  const handleConfirmCall = useCallback(
-    (forceDialerFallback: boolean) => {
-      if (!pendingCallRequest) return;
+  const placeImmediateCall = useCallback(
+    (displayName: string, phoneNumber: string, forceDialerFallback = false) => {
       const useDirectCall =
         !forceDialerFallback && settings.preferDirectCall && permissions.callPhoneGranted;
-      const telUri = OfflineCommandRepository.buildTelUri(pendingCallRequest.phoneNumber);
-      const targetLabel =
-        pendingCallRequest.displayName ?? pendingCallRequest.phoneNumber;
+      const telUri = OfflineCommandRepository.buildTelUri(phoneNumber);
+      const targetLabel = displayName || phoneNumber;
       const language = settings.preferredLanguage;
 
       const spoken = useDirectCall
@@ -380,35 +537,93 @@ export function App() {
         actionUrl: telUri,
         actionLabel: pick(
           language,
-          `Dial ${pendingCallRequest.phoneNumber}`,
-          `${pendingCallRequest.phoneNumber} डायल करें`
+          `Dial ${phoneNumber}`,
+          `${phoneNumber} डायल करें`
         ),
       });
 
       handsFreeSessionRef.current = false;
       wakeChimePlayedRef.current = false;
       setIsHandsFreeActive(false);
+      setContactSelection(null);
       setPendingCallRequest(null);
       setLastResponseText(spoken);
       setLastActionUrl(telUri);
       setLastActionLabel(
-        pick(
-          language,
-          `Dial ${pendingCallRequest.phoneNumber}`,
-          `${pendingCallRequest.phoneNumber} डायल करें`
-        )
+        pick(language, `Dial ${phoneNumber}`, `${phoneNumber} डायल करें`)
       );
       setStatus({ type: 'Idle' });
       speakResponse(spoken, language, { continueHandsFree: false });
     },
     [
       appendHistory,
-      pendingCallRequest,
       permissions.callPhoneGranted,
       settings.preferDirectCall,
       settings.preferredLanguage,
       speakResponse,
     ]
+  );
+
+  const startPlaceNavigation = useCallback(
+    (place: PlaceCandidate, skipAutoOpen = false) => {
+      const language = settings.preferredLanguage;
+      const area = extractShortArea(place.formattedAddress, place.displayName);
+      const dist = formatDistanceLabel(place.distanceKm, language);
+      const details = [area, dist].filter(Boolean).join(', ');
+      const spoken = details
+        ? pick(
+            language,
+            `Starting Google Maps navigation to ${place.displayName} (${details}).`,
+            `${place.displayName} (${details}) के लिए गूगल मैप्स नेविगेशन चालू कर रही हूँ।`
+          )
+        : pick(
+            language,
+            `Starting Google Maps navigation to ${place.displayName}.`,
+            `${place.displayName} के लिए गूगल मैप्स नेविगेशन चालू कर रही हूँ।`
+          );
+
+      appendHistory({
+        query: `Navigate to ${place.displayName}`,
+        response: spoken,
+        isOffline: false,
+        isError: false,
+        actionUrl: place.navigationUrl,
+        actionLabel: pick(
+          language,
+          `Navigate to ${place.displayName}`,
+          `${place.displayName} का नेविगेशन`
+        ),
+      });
+
+      setPlaceSelection(null);
+      setLastResponseText(spoken);
+      setLastActionUrl(place.navigationUrl);
+      setLastActionLabel(
+        pick(
+          language,
+          `Navigate to ${place.displayName}`,
+          `${place.displayName} का नेविगेशन`
+        )
+      );
+      setStatus({ type: 'Idle' });
+      speakResponse(spoken, language, { continueHandsFree: false });
+      if (!skipAutoOpen) {
+        openSafeExternalLink(place.navigationUrl);
+      }
+    },
+    [appendHistory, settings.preferredLanguage, speakResponse]
+  );
+
+  const handleConfirmCall = useCallback(
+    (forceDialerFallback: boolean) => {
+      if (!pendingCallRequest) return;
+      placeImmediateCall(
+        pendingCallRequest.displayName ?? pendingCallRequest.phoneNumber,
+        pendingCallRequest.phoneNumber,
+        forceDialerFallback
+      );
+    },
+    [pendingCallRequest, placeImmediateCall]
   );
 
   const handleAnswerIncomingCall = useCallback(() => {
@@ -483,6 +698,7 @@ export function App() {
         setIsHandsFreeActive(false);
         setPendingCallRequest(null);
         setContactSelection(null);
+        setPlaceSelection(null);
         TextToSpeechManager.stop();
         const msg = pick(language, 'Paused.', 'बंद हो गई।');
         setLastResponseText(msg);
@@ -533,6 +749,7 @@ export function App() {
         TextToSpeechManager.stop();
         setPendingCallRequest(null);
         setContactSelection(null);
+        setPlaceSelection(null);
         if (interrupt.trailingCommand) {
           void handleCommandText(interrupt.trailingCommand);
           return;
@@ -589,34 +806,44 @@ export function App() {
         }
       }
 
-      // Hands-free voice choice for multiple contacts
+      // Hands-free voice choice for multiple/similar contacts -> call immediately once clarified!
       if (contactSelection) {
         const chosen = CommandProcessor.parseContactSelectionChoice(
           clean,
           contactSelection.matches
         );
         if (chosen && chosen.phoneNumbers[0]) {
-          const phone = chosen.phoneNumbers[0].number;
-          const prompt = pick(
-            language,
-            `Call ${chosen.displayName}? Yes or No?`,
-            `${chosen.displayName} को कॉल करूँ? हाँ या ना?`
-          );
-          setContactSelection(null);
-          setPendingCallRequest({
-            displayName: chosen.displayName,
-            phoneNumber: phone,
-            hasCallPermission: permissions.callPhoneGranted,
-          });
-          setLastResponseText(prompt);
-          handsFreeSessionRef.current = permissions.recordAudioGranted;
-          setIsHandsFreeActive(permissions.recordAudioGranted);
-          speakResponse(prompt, language, { continueHandsFree: true });
+          placeImmediateCall(chosen.displayName, chosen.phoneNumbers[0].number, false);
           return;
         }
       }
 
+      // Hands-free voice choice for multiple nearby villages/places -> start Google Maps navigation!
+      if (placeSelection) {
+        const chosenPlace = CommandProcessor.parsePlaceSelectionChoice(
+          clean,
+          placeSelection.candidates
+        );
+        if (chosenPlace) {
+          startPlaceNavigation(chosenPlace, false);
+          return;
+        }
+        const retryMsg = pick(
+          language,
+          'Please say the number (1, 2, 3) or the district name.',
+          'कृपया नंबर (1, 2, 3) या ज़िले का नाम बोलें।'
+        );
+        setLastResponseText(retryMsg);
+        setStatus({ type: 'Idle' });
+        speakResponse(retryMsg, language, {
+          continueHandsFree: permissions.recordAudioGranted,
+        });
+        return;
+      }
+
       if (CommandProcessor.isStopSessionCommand(clean)) {
+        activeSessionUntilRef.current = 0;
+        setSessionRemainingLabel('');
         handsFreeSessionRef.current = false;
         wakeChimePlayedRef.current = false;
         setIsHandsFreeActive(false);
@@ -628,6 +855,7 @@ export function App() {
       }
 
       if (wakeCheck.matched && !wakeCheck.trailingCommand) {
+        activeSessionUntilRef.current = Date.now() + SESSION_DURATION_MS;
         handsFreeSessionRef.current = permissions.recordAudioGranted;
         setIsHandsFreeActive(permissions.recordAudioGranted);
         if (!wakeChimePlayedRef.current) {
@@ -635,7 +863,7 @@ export function App() {
           wakeChimePlayedRef.current = true;
         }
         if (permissions.recordAudioGranted) {
-          startVoiceListeningRef.current(280);
+          startVoiceListeningRef.current(220);
         } else {
           const ack = pick(language, 'Listening.', 'हाँ, बोलो।');
           setLastResponseText(ack);
@@ -651,6 +879,7 @@ export function App() {
         aiBackendUrl: settings.aiBackendUrl,
         networkState,
         permissions,
+        placesLib,
       });
       applyExecutionResult(clean, command.language, result);
     },
@@ -663,9 +892,13 @@ export function App() {
       networkState,
       pendingCallRequest,
       permissions,
+      placeImmediateCall,
+      placeSelection,
+      placesLib,
       settings.aiBackendUrl,
       settings.preferredLanguage,
       speakResponse,
+      startPlaceNavigation,
     ]
   );
 
@@ -700,8 +933,36 @@ export function App() {
           onFinal: (finalText) => {
             void handleCommandTextRef.current(finalText);
           },
-          onError: (message) => {
+          onError: (message, errorCode) => {
+            const isPermissionErr =
+              errorCode === 'not-allowed' || errorCode === 'service-not-allowed';
+            const isQuietErr =
+              errorCode === 'no-speech' || errorCode === 'aborted';
+            const sessionAlive =
+              handsFreeSessionRef.current &&
+              !isNainaSleepingRef.current &&
+              Date.now() < activeSessionUntilRef.current;
+
+            if (isPermissionErr) {
+              activeSessionUntilRef.current = 0;
+              setSessionRemainingLabel('');
+              handsFreeSessionRef.current = false;
+              wakeChimePlayedRef.current = false;
+              setIsHandsFreeActive(false);
+              setStatus({ type: 'Error', message });
+              setLastResponseText(message);
+              return;
+            }
+
+            if (sessionAlive && isQuietErr) {
+              // Stay continuously active during the 1-hour session without ON/OFF flapping
+              startVoiceListeningRef.current(180);
+              return;
+            }
+
             if (handsFreeSessionRef.current) {
+              activeSessionUntilRef.current = 0;
+              setSessionRemainingLabel('');
               handsFreeSessionRef.current = false;
               wakeChimePlayedRef.current = false;
               setIsHandsFreeActive(false);
@@ -712,7 +973,17 @@ export function App() {
             }
           },
           onEnd: () => {
+            const sessionAlive =
+              handsFreeSessionRef.current &&
+              !isNainaSleepingRef.current &&
+              Date.now() < activeSessionUntilRef.current;
+            if (sessionAlive) {
+              startVoiceListeningRef.current(180);
+              return;
+            }
             if (handsFreeSessionRef.current) {
+              activeSessionUntilRef.current = 0;
+              setSessionRemainingLabel('');
               handsFreeSessionRef.current = false;
               wakeChimePlayedRef.current = false;
               setIsHandsFreeActive(false);
@@ -760,6 +1031,7 @@ export function App() {
           }
           isNainaSleepingRef.current = false;
           setIsNainaSleeping(false);
+          activeSessionUntilRef.current = Date.now() + SESSION_DURATION_MS;
           handsFreeSessionRef.current = true;
           setIsHandsFreeActive(true);
           if (!wakeChimePlayedRef.current) {
@@ -783,6 +1055,7 @@ export function App() {
           return;
         }
 
+        activeSessionUntilRef.current = Date.now() + SESSION_DURATION_MS;
         handsFreeSessionRef.current = true;
         setIsHandsFreeActive(true);
         if (!wakeChimePlayedRef.current) {
@@ -793,7 +1066,7 @@ export function App() {
         if (cleanTrailing) {
           void handleCommandTextRef.current(cleanTrailing);
         } else {
-          startVoiceListeningRef.current(280);
+          startVoiceListeningRef.current(220);
         }
       },
       setIsWakeListeningActive
@@ -806,6 +1079,8 @@ export function App() {
 
   const handleMicClick = () => {
     if (status.type === 'Listening') {
+      activeSessionUntilRef.current = 0;
+      setSessionRemainingLabel('');
       handsFreeSessionRef.current = false;
       wakeChimePlayedRef.current = false;
       setIsHandsFreeActive(false);
@@ -822,24 +1097,45 @@ export function App() {
 
     isNainaSleepingRef.current = false;
     setIsNainaSleeping(false);
+    activeSessionUntilRef.current = Date.now() + SESSION_DURATION_MS;
     handsFreeSessionRef.current = true;
     setIsHandsFreeActive(true);
     if (!wakeChimePlayedRef.current) {
       playMicActivationChime();
       wakeChimePlayedRef.current = true;
-      startVoiceListening(280);
+      startVoiceListening(220);
     } else {
       startVoiceListening();
     }
   };
 
   const handleStopSpeaking = () => {
+    activeSessionUntilRef.current = 0;
+    setSessionRemainingLabel('');
     handsFreeSessionRef.current = false;
     wakeChimePlayedRef.current = false;
     setIsHandsFreeActive(false);
     speechControllerRef.current?.cancel();
     TextToSpeechManager.stop();
     setStatus({ type: 'Idle' });
+  };
+
+  const handleStopAssistantCompletely = () => {
+    activeSessionUntilRef.current = 0;
+    setSessionRemainingLabel('');
+    handsFreeSessionRef.current = false;
+    wakeChimePlayedRef.current = false;
+    isNainaSleepingRef.current = false;
+    setIsNainaSleeping(false);
+    setIsHandsFreeActive(false);
+    wakeListenerRef.current?.stop(setIsWakeListeningActive);
+    speechControllerRef.current?.cancel();
+    TextToSpeechManager.stop();
+    setStatus({ type: 'Idle' });
+    updateSettings((prev) => ({
+      ...prev,
+      wakeWordEnabled: false,
+    }));
   };
 
   const handleProceedPermission = async () => {
@@ -1036,6 +1332,7 @@ export function App() {
           permissions={permissions}
           activePermissionPrompt={activePermissionPrompt}
           contactSelection={contactSelection}
+          placeSelection={placeSelection}
           pendingCallRequest={pendingCallRequest}
           cameraOpen={cameraOpen}
           onMicClick={handleMicClick}
@@ -1077,6 +1374,13 @@ export function App() {
             setContactSelection(null);
             setStatus({ type: 'Idle' });
           }}
+          onPlaceSelected={(place) => {
+            startPlaceNavigation(place, true);
+          }}
+          onDismissPlaceSheet={() => {
+            setPlaceSelection(null);
+            setStatus({ type: 'Idle' });
+          }}
           onConfirmDirectCall={() => handleConfirmCall(false)}
           onOpenDialerFallback={() => handleConfirmCall(true)}
           onRequestCallPermission={() =>
@@ -1107,10 +1411,12 @@ export function App() {
           onDismissCamera={() => setCameraOpen(false)}
           isWakeListeningActive={isWakeListeningActive}
           isNainaSleeping={isNainaSleeping}
+          sessionRemainingLabel={sessionRemainingLabel}
           incomingCallRinging={incomingCallRinging}
           onSimulateIncomingCall={handleSimulateIncomingCall}
           onAnswerIncomingCall={handleAnswerIncomingCall}
           onRejectIncomingCall={handleRejectIncomingCall}
+          onStopAssistant={handleStopAssistantCompletely}
           onToggleWakeWord={() => {
             if (!permissions.recordAudioGranted) {
               setActivePermissionPrompt(
@@ -1121,19 +1427,29 @@ export function App() {
             if (isNainaSleepingRef.current) {
               isNainaSleepingRef.current = false;
               setIsNainaSleeping(false);
-              handsFreeSessionRef.current = false;
-              setIsHandsFreeActive(false);
+              activeSessionUntilRef.current = Date.now() + SESSION_DURATION_MS;
+              handsFreeSessionRef.current = true;
+              setIsHandsFreeActive(true);
               wakeListenerRef.current?.resetPermissionBlock();
               playMicActivationChime();
+              startVoiceListeningRef.current(220);
               return;
             }
             const nextEnabled = !settings.wakeWordEnabled;
             wakeListenerRef.current?.resetPermissionBlock();
             if (nextEnabled) {
-              handsFreeSessionRef.current = false;
-              setIsHandsFreeActive(false);
+              activeSessionUntilRef.current = Date.now() + SESSION_DURATION_MS;
+              handsFreeSessionRef.current = true;
+              setIsHandsFreeActive(true);
               wakeChimePlayedRef.current = false;
               playMicActivationChime();
+              startVoiceListeningRef.current(220);
+            } else {
+              activeSessionUntilRef.current = 0;
+              setSessionRemainingLabel('');
+              handsFreeSessionRef.current = false;
+              setIsHandsFreeActive(false);
+              speechControllerRef.current?.cancel();
             }
             updateSettings((prev) => ({
               ...prev,

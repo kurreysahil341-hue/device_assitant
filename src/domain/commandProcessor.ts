@@ -2,6 +2,7 @@ import {
   AssistantLanguage,
   CommandIntent,
   ContactMatch,
+  PlaceCandidate,
   VoiceCommand,
   findSystemAppTarget,
 } from './models';
@@ -239,7 +240,6 @@ function parseWebSearchIntent(original: string, lower: string): CommandIntent | 
   const mapsPatterns = [
     /^(?:search\s+)?(?:google\s+)?maps\s+(?:for\s+)?(.+)$/i,
     /^search\s+(.+?)\s+on\s+(?:google\s+)?maps$/i,
-    /^navigate\s+to\s+(.+)$/i,
   ];
   for (const regex of mapsPatterns) {
     const match = original.match(regex);
@@ -299,6 +299,90 @@ function parseOpenUrlIntent(original: string, lower: string): CommandIntent | nu
     url: validatedUrl,
     requiresInternet: true,
   };
+}
+
+function isCreatorQuery(lower: string): boolean {
+  const triggers = [
+    'who made you',
+    'who created you',
+    'who built you',
+    'who is your creator',
+    'app nirmata',
+    'app maker',
+    'developer name',
+    'kisne banaya',
+    'nirmata kaun',
+    'किसने बनाया',
+    'ऐप निर्माता',
+    'निर्माता कौन',
+  ];
+  return triggers.some((t) => lower.includes(t));
+}
+
+function cleanNavigationPlaceQuery(raw: string): string {
+  return raw
+    .replace(/^(?:to|for|mein|me|par|pe|on|in)\s+/i, '')
+    .replace(/^(?:google\s+maps?\s+(?:mein|me|par|pe|on|in)\s+)/i, '')
+    .replace(/^(?:maps?\s+(?:mein|me|par|pe|on|in)\s+)/i, '')
+    .replace(/^(?:गूगल\s*मैप्स?\s*(?:में|पर)\s*)/i, '')
+    .replace(/^(?:मैप्स?\s*(?:में|पर)\s*)/i, '')
+    .replace(
+      /\s+(?:ka|ki|ke|ko|me|mein|par|pe|se|ka\s+rasta|ka\s+navigation|navigation|route|directions?|on\s+google\s+maps?|in\s+google\s+maps?|on\s+maps?|please)$/gi,
+      ''
+    )
+    .replace(/\s+(?:का|की|के|को|में|पर|नेविगेशन|रास्ता)$/gi, '')
+    .replace(/[.,!?।]+$/g, '')
+    .trim();
+}
+
+function parseNavigationIntent(original: string, lower: string): CommandIntent | null {
+  const candidate = stripPolitePrefix(original);
+
+  // Skip URL commands like "go to example.com"
+  if (URL_REGEX.test(candidate)) return null;
+
+  // Don't hijack "open google maps" without a destination
+  const plainMapsOnly =
+    /^(?:open|launch|start|chalu\s+karo|kholo|खोलो)\s+(?:the\s+)?(?:google\s+)?(?:maps?|मैप्स|गूगल\s*मैप्स)(?:\s+(?:app|ऐप))?$/i;
+  if (plainMapsOnly.test(lower)) return null;
+
+  const patterns: RegExp[] = [
+    // English navigation commands
+    /^(?:start\s+|open\s+|turn\s+on\s+)?navigation\s+(?:to|for)\s+(.+)$/i,
+    /^navigate\s+(?:me\s+)?(?:to\s+)?(.+)$/i,
+    /^(?:get\s+|show\s+|give\s+)?directions?\s+(?:to|for)\s+(.+)$/i,
+    /^(?:show\s+|find\s+)?route\s+(?:to|for)\s+(.+)$/i,
+    /^(?:take|guide|drive)\s+me\s+(?:to\s+)?(.+)$/i,
+    /^go\s+to\s+(.+?)\s+(?:on|in)\s+(?:google\s+)?maps?$/i,
+    // Hinglish / Hindi + Google Maps explicit
+    /^(?:google\s+)?maps?\s+(?:mein|me|par|pe)\s+(.+?)\s+(?:ka\s+)?(?:navigation|rasta|route)\s*(?:chalu|on|start|lagao|laga\s*do|batao|dikhao)?\s*(?:karo|kar\s*do)?$/i,
+    /^(?:गूगल\s*)?(?:मैप्स?|नक्शे?)\s*(?:में|पर)\s+(.+?)\s+(?:का\s+)?(?:नेविगेशन|रास्ता|रूट)\s*(?:चालू|ऑन|लगा|बता|दिखा)?\s*(?:करो|कर\s*दो|दो|ओ)?$/i,
+    /^(?:google\s+)?maps?\s+(?:mein|me|par|pe)\s+(.+?)\s+(?:le\s+chalo|navigate\s+karo|lagao|laga\s*do)$/i,
+    /^(?:गूगल\s*)?(?:मैप्स?|नक्शे?)\s*(?:में|पर)\s+(.+?)\s+(?:ले\s*चलो|नेविगेट\s*करो|लगाओ|लगा\s*दो)$/i,
+    // Direct Hinglish / Hindi navigation phrases
+    /^(.+?)\s+(?:ka|ki)\s+(?:navigation|route|rasta)\s+(?:chalu|on|start|batao|dikhao|lagao|laga\s*do)(?:\s+karo|\s+kar\s*do)?$/i,
+    /^(.+?)\s+(?:navigation|navigate)\s+(?:chalu|on|start|karo|kar\s*do|lagao|laga\s*do)$/i,
+    /^(.+?)\s+(?:का|की)\s+(?:नेविगेशन|रास्ता|रूट)\s+(?:चालू|ऑन|बताओ|दिखाओ|लगाओ|लगा\s*दो)(?:\s+करो|\s+कर\s*दो)?$/i,
+    /^(.+?)\s+(?:नेविगेट|नेविगेशन)\s+(?:करो|कर\s*दो|चालू\s*करो|ऑन\s*करो)$/i,
+    /^(.+?)\s+(?:le\s+chalo|jaana\s+hai|jana\s+hai|jane\s+ka\s+rasta(?:\s+batao|\s+dikhao)?)$/i,
+    /^(.+?)\s+(?:ले\s*चलो|जाना\s*है|जाने\s*का\s*रास्ता(?:\s*बताओ|\s*दिखाओ)?)$/i,
+  ];
+
+  for (const regex of patterns) {
+    const match = candidate.match(regex);
+    if (match?.[1]) {
+      const cleaned = cleanNavigationPlaceQuery(match[1]);
+      if (cleaned && !/^(?:google\s+)?maps?$/i.test(cleaned)) {
+        return {
+          type: 'NavigatePlace',
+          query: cleaned,
+          requiresInternet: true,
+        };
+      }
+    }
+  }
+
+  return null;
 }
 
 function parseOpenAppIntent(original: string): CommandIntent | null {
@@ -461,11 +545,18 @@ export const CommandProcessor = {
       return { type: 'RejectCall', requiresInternet: false };
     }
 
+    if (isCreatorQuery(lower)) {
+      return { type: 'GetCreatorInfo', requiresInternet: false };
+    }
+
     const callIntent = parseCallIntent(text, lower);
     if (callIntent) return callIntent;
 
     const openUrlIntent = parseOpenUrlIntent(text, lower);
     if (openUrlIntent) return openUrlIntent;
+
+    const navigationIntent = parseNavigationIntent(text, lower);
+    if (navigationIntent) return navigationIntent;
 
     const openAppIntent = parseOpenAppIntent(text);
     if (openAppIntent) return openAppIntent;
@@ -550,9 +641,13 @@ export const CommandProcessor = {
     rawText: string,
     matches: ContactMatch[]
   ): ContactMatch | null {
-    const clean = InputSanitizer.sanitizeCommandText(rawText).toLowerCase();
+    const clean = InputSanitizer.sanitizeCommandText(rawText)
+      .toLowerCase()
+      .replace(/[.,!?।]+$/g, '')
+      .trim();
     if (!clean || matches.length === 0) return null;
 
+    const words = clean.split(/\s+/).filter(Boolean);
     const ordinalMatchers: Array<{ index: number; tokens: string[] }> = [
       { index: 0, tokens: ['1', 'one', 'first', '1st', 'पहला', 'एक', 'pehla'] },
       { index: 1, tokens: ['2', 'two', 'second', '2nd', 'दूसरा', 'दो', 'doosra', 'dusra'] },
@@ -563,15 +658,129 @@ export const CommandProcessor = {
     for (const item of ordinalMatchers) {
       if (
         item.index < matches.length &&
-        item.tokens.some((t) => clean === t || clean.split(/\s+/).includes(t))
+        item.tokens.some((t) => clean === t || words.includes(t))
       ) {
         return matches[item.index];
       }
     }
 
-    return (
-      matches.find((m) => clean.includes(m.displayName.toLowerCase())) ?? null
+    // 1. Exact full displayName match inside spoken text
+    const fullNameMatch = matches.find((m) =>
+      clean.includes(m.displayName.trim().toLowerCase())
     );
+    if (fullNameMatch) return fullNameMatch;
+
+    // 2. Unique surname or distinguishing word match (e.g. "Sharma" vs "Verma")
+    const wordTokenHits = matches.filter((m) => {
+      const nameTokens = m.displayName
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((t) => t.length >= 2);
+      return nameTokens.some((nt) => words.includes(nt));
+    });
+    if (wordTokenHits.length === 1) return wordTokenHits[0];
+
+    // If multiple matched a shared first name (e.g. "Rahul Sharma"), prefer highest token overlap
+    if (wordTokenHits.length > 1) {
+      const scored = wordTokenHits
+        .map((m) => {
+          const nameTokens = m.displayName.toLowerCase().split(/\s+/).filter(Boolean);
+          const overlap = nameTokens.filter((nt) => words.includes(nt)).length;
+          return { contact: m, overlap };
+        })
+        .sort((a, b) => b.overlap - a.overlap);
+      if (scored[0].overlap > scored[1].overlap) {
+        return scored[0].contact;
+      }
+    }
+
+    // 3. Unique fuzzy / similar-spelling match (e.g. "Shrma" -> "Rahul Sharma")
+    const fuzzyScored = matches
+      .map((m) => {
+        const nameNorm = m.displayName.trim().toLowerCase();
+        const nameTokens = nameNorm.split(/\s+/).filter((t) => t.length >= 3);
+        let bestScore = Infinity;
+        for (const w of words) {
+          if (w.length < 3) continue;
+          const maxD = w.length >= 6 ? 2 : 1;
+          for (const nt of nameTokens) {
+            const d = levenshteinDistance(w, nt);
+            if (d <= maxD && d < bestScore) bestScore = d;
+          }
+        }
+        const fullD = levenshteinDistance(clean, nameNorm);
+        const fullMax = nameNorm.length >= 6 ? 2 : 1;
+        if (fullD <= fullMax && fullD < bestScore) bestScore = fullD;
+        return { contact: m, score: bestScore };
+      })
+      .filter((entry) => Number.isFinite(entry.score))
+      .sort((a, b) => a.score - b.score);
+
+    if (fuzzyScored.length === 1) return fuzzyScored[0].contact;
+    if (fuzzyScored.length > 1 && fuzzyScored[0].score < fuzzyScored[1].score) {
+      return fuzzyScored[0].contact;
+    }
+
+    return null;
+  },
+
+  parsePlaceSelectionChoice(
+    rawText: string,
+    candidates: PlaceCandidate[]
+  ): PlaceCandidate | null {
+    const clean = InputSanitizer.sanitizeCommandText(rawText)
+      .toLowerCase()
+      .replace(/[.,!?।]+$/g, '')
+      .trim();
+    if (!clean || candidates.length === 0) return null;
+
+    const words = clean.split(/\s+/).filter(Boolean);
+    const ordinalMatchers: Array<{ index: number; tokens: string[] }> = [
+      { index: 0, tokens: ['1', 'one', 'first', '1st', 'पहला', 'एक', 'pehla'] },
+      { index: 1, tokens: ['2', 'two', 'second', '2nd', 'दूसरा', 'दो', 'doosra', 'dusra'] },
+      { index: 2, tokens: ['3', 'three', 'third', '3rd', 'तीसरा', 'तीन', 'teesra'] },
+      { index: 3, tokens: ['4', 'four', 'fourth', '4th', 'चौथा', 'चार', 'chautha'] },
+      { index: 4, tokens: ['5', 'five', 'fifth', '5th', 'पांचवां', 'पाँचवाँ', 'पांच', 'paanchva'] },
+    ];
+
+    for (const item of ordinalMatchers) {
+      if (
+        item.index < candidates.length &&
+        item.tokens.some((t) => clean === t || words.includes(t))
+      ) {
+        return candidates[item.index];
+      }
+    }
+
+    // Score by address / district / state / village keyword matches
+    const stopWords = new Set(['wala', 'wali', 'wale', 'वाला', 'वाली', 'वाले', 'ka', 'ki', 'ke', 'the', 'go', 'to', 'navigation', 'on', 'karo', 'chalo']);
+    const meaningfulWords = words.filter((w) => w.length >= 2 && !stopWords.has(w));
+    if (meaningfulWords.length === 0) return null;
+
+    const scored = candidates
+      .map((place) => {
+        const hay = `${place.displayName} ${place.formattedAddress}`.toLowerCase();
+        const hayTokens = hay.split(/[\s,./-]+/).filter((t) => t.length >= 2);
+        let score = 0;
+        for (const w of meaningfulWords) {
+          if (hay.includes(w)) {
+            score += 3;
+          } else if (w.length >= 4) {
+            const maxD = w.length >= 6 ? 2 : 1;
+            if (hayTokens.some((t) => t.length >= 4 && levenshteinDistance(w, t) <= maxD)) {
+              score += 1;
+            }
+          }
+        }
+        return { place, score };
+      })
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score);
+
+    if (scored.length === 1) return scored[0].place;
+    if (scored.length > 1 && scored[0].score > scored[1].score) return scored[0].place;
+
+    return null;
   },
 
   isNainaOffCommand(rawText: string): boolean {
@@ -811,3 +1020,23 @@ export const CommandProcessor = {
     return stopTriggers.some((t) => clean === t);
   },
 };
+
+export function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const prev = new Array<number>(n + 1);
+  const curr = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= n; j++) prev[j] = curr[j];
+  }
+  return prev[n];
+}

@@ -208,6 +208,10 @@ class MainActivity : ComponentActivity() {
                                     assistantViewModel.toggleWakeWord()
                                 }
                             },
+                            onStopAssistant = {
+                                assistantViewModel.stopAssistantCompletely()
+                                WakeWordService.stop(this@MainActivity)
+                            },
                             onAnswerIncomingCall = { assistantViewModel.answerIncomingCall() },
                             onRejectIncomingCall = { assistantViewModel.rejectIncomingCall() }
                         )

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AssistChip
@@ -84,6 +85,7 @@ fun MainScreen(
     modifier: Modifier = Modifier,
     isWakeServiceRunning: Boolean = false,
     onToggleWakeWord: () -> Unit = {},
+    onStopAssistant: () -> Unit = {},
     onAnswerIncomingCall: () -> Unit = {},
     onRejectIncomingCall: () -> Unit = {}
 ) {
@@ -296,65 +298,100 @@ fun MainScreen(
                     val wakeActive = uiState.settings.wakeWordEnabled &&
                         permissionState.snapshot.recordAudioGranted &&
                         !uiState.isNainaSleeping
-                    Surface(
-                        onClick = onToggleWakeWord,
-                        shape = RoundedCornerShape(50),
-                        color = if (wakeActive) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        Surface(
+                            onClick = onToggleWakeWord,
+                            shape = RoundedCornerShape(50),
+                            color = if (wakeActive) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Hearing,
-                                contentDescription = null,
-                                tint = if (wakeActive) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = when {
-                                    !uiState.settings.wakeWordEnabled -> pick(
-                                        language,
-                                        "Wake-Up Mode: Off",
-                                        "वेक-अप मोड: बंद"
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Hearing,
+                                    contentDescription = null,
+                                    tint = if (wakeActive) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        !uiState.settings.wakeWordEnabled -> pick(
+                                            language,
+                                            "Wake-Up Mode: Off",
+                                            "वेक-अप मोड: बंद"
+                                        )
+                                        !permissionState.snapshot.recordAudioGranted -> pick(
+                                            language,
+                                            "Enable Wake-Up Mode (Hey Naina)",
+                                            "वेक-अप मोड चालू करें (Hey Naina)"
+                                        )
+                                        uiState.isNainaSleeping -> pick(
+                                            language,
+                                            "Wake-Up Mode: Paused • Say \"Hey Naina on\"",
+                                            "वेक-अप मोड: बंद • \"Hey Naina on\" बोलें"
+                                        )
+                                        isWakeServiceRunning -> pick(
+                                            language,
+                                            "Wake-Up Mode: Active (1 Hr)",
+                                            "वेक-अप मोड: सक्रिय (1 घंटा)"
+                                        )
+                                        else -> pick(
+                                            language,
+                                            "Wake-Up Mode: Ready (Hey Naina)",
+                                            "वेक-अप मोड: तैयार (Hey Naina)"
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (wakeActive) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+
+                        if (uiState.settings.wakeWordEnabled ||
+                            isWakeServiceRunning ||
+                            uiState.status is AssistantStatus.Listening ||
+                            uiState.status is AssistantStatus.Speaking
+                        ) {
+                            Surface(
+                                onClick = onStopAssistant,
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.error
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Stop,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onError,
+                                        modifier = Modifier.size(15.dp)
                                     )
-                                    !permissionState.snapshot.recordAudioGranted -> pick(
-                                        language,
-                                        "Enable Wake-Up Mode (Hey Naina)",
-                                        "वेक-अप मोड चालू करें (Hey Naina)"
+                                    Text(
+                                        text = pick(language, "Stop", "बंद करें"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onError
                                     )
-                                    uiState.isNainaSleeping -> pick(
-                                        language,
-                                        "Wake-Up Mode: Paused • Say \"Hey Naina on\"",
-                                        "वेक-अप मोड: बंद • \"Hey Naina on\" बोलें"
-                                    )
-                                    isWakeServiceRunning -> pick(
-                                        language,
-                                        "Wake-Up Mode: Active (Hey Naina)",
-                                        "वेक-अप मोड: सक्रिय (Hey Naina)"
-                                    )
-                                    else -> pick(
-                                        language,
-                                        "Wake-Up Mode: Ready (Hey Naina)",
-                                        "वेक-अप मोड: तैयार (Hey Naina)"
-                                    )
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (wakeActive) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
                                 }
-                            )
+                            }
                         }
                     }
 
@@ -516,6 +553,16 @@ fun MainScreen(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = pick(language, "App Nirmata: Sahil Kurrey", "ऐप निर्माता: Sahil Kurrey"),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            )
         }
     }
 

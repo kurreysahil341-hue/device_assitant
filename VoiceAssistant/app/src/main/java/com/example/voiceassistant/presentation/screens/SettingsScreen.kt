@@ -410,6 +410,25 @@ fun SettingsScreen(
                 }
             }
 
+            // Creator & Features
+            SettingsSectionCard(title = pick(language, "About & Features", "ऐप निर्माता और विशेषताएं")) {
+                Text(
+                    text = pick(language, "App Nirmata: Sahil Kurrey", "ऐप निर्माता: Sahil Kurrey"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = pick(
+                        language,
+                        "• Smart voice calling with duplicate/fuzzy name check\n• Google Maps voice navigation\n• 1-hour continuous listening mode with Stop button\n• Offline apps, camera, time/date & network status\n• Bilingual Hindi & English voice + secure HTTPS AI backend",
+                        "• स्मार्ट वॉइस कॉलिंग (समान नाम पर पूछकर कॉल)\n• गूगल मैप्स वॉइस नेविगेशन\n• 1 घंटे का लगातार सुनने वाला मोड और Stop बटन\n• ऑफ़लाइन ऐप्स, कैमरा, समय/तारीख और इंटरनेट स्थिति\n• हिंदी और अंग्रेज़ी आवाज़ + सुरक्षित HTTPS AI बैकएंड"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
         }
     }

@@ -89,7 +89,11 @@ export function SettingsScreen({
           'अमान्य URL। https:// से शुरू होना आवश्यक है।'
         );
       case 'TokenSaved':
-        return pick(language, 'Token saved securely.', 'टोकन सुरक्षित रूप से सहेजा गया।');
+        return pick(
+          language,
+          'Token kept securely in memory for this session only.',
+          'टोकन केवल इस सेशन के लिए सुरक्षित मेमोरी में रखा गया है।'
+        );
       case 'SecretsCleared':
         return pick(language, 'Stored secrets cleared.', 'सहेजे गए सीक्रेट हटा दिए गए।');
       case 'StorageUnavailable':
@@ -264,13 +268,16 @@ export function SettingsScreen({
             >
               {pick(
                 language,
-                'HTTPS-only is enforced. Backend URL and optional Bearer token are stored locally in your browser.',
-                'केवल HTTPS की अनुमति है। बैकएंड URL और वैकल्पिक टोकन आपके ब्राउज़र में सहेजे जाते हैं।'
+                'HTTPS-only is enforced (internal/private hosts blocked). Optional Bearer token stays in memory for this session only and is never saved to browser storage.',
+                'केवल सार्वजनिक HTTPS की अनुमति है। वैकल्पिक Bearer टोकन केवल इस सेशन की मेमोरी में रहता है और ब्राउज़र स्टोरेज में सेव नहीं होता।'
               )}
             </p>
 
             <input
               type="url"
+              maxLength={2048}
+              autoComplete="off"
+              spellCheck={false}
               value={urlInput}
               onChange={(e) => {
                 setUrlInput(e.target.value);
@@ -319,6 +326,9 @@ export function SettingsScreen({
               />
               <input
                 type="password"
+                maxLength={4096}
+                autoComplete="new-password"
+                spellCheck={false}
                 value={tokenInput}
                 onChange={(e) => {
                   setTokenInput(e.target.value);
@@ -491,6 +501,7 @@ export function SettingsScreen({
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
               <input
                 type="text"
+                maxLength={80}
                 value={contactNameInput}
                 onChange={(e) => {
                   setContactNameInput(e.target.value);
@@ -506,6 +517,7 @@ export function SettingsScreen({
               />
               <input
                 type="tel"
+                maxLength={24}
                 value={contactPhoneInput}
                 onChange={(e) => {
                   setContactPhoneInput(e.target.value);
@@ -594,6 +606,51 @@ export function SettingsScreen({
             >
               {pick(language, 'Clear Command History', 'कमांड इतिहास साफ़ करें')}
             </button>
+          </SettingsSectionCard>
+
+          {/* Creator & Features */}
+          <SettingsSectionCard
+            title={pick(language, 'About & Features', 'ऐप निर्माता और विशेषताएं')}
+          >
+            <p
+              className="text-sm font-bold"
+              style={{ color: 'var(--md-on-surface)' }}
+            >
+              {pick(language, 'App Nirmata: Sahil Kurrey', 'ऐप निर्माता: Sahil Kurrey')}
+            </p>
+            <ul
+              className="mt-2 list-disc space-y-1 pl-5 text-xs leading-relaxed"
+              style={{ color: 'var(--md-on-surface-variant)' }}
+            >
+              <li>
+                {pick(
+                  language,
+                  'Smart voice calling: exact saved names call directly; similar or duplicate names ask before calling.',
+                  'स्मार्ट वॉइस कॉलिंग: पूरा सही नाम मिलते ही सीधे कॉल, समान या दोहरा नाम होने पर पूछकर कॉल।'
+                )}
+              </li>
+              <li>
+                {pick(
+                  language,
+                  'Google Maps voice navigation: finds nearby matching villages/places using your location and asks if multiple share the same name.',
+                  'गूगल मैप्स वॉइस नेविगेशन: लोकेशन से आस-पास के गाँव/जगह खोजता है, नाम एक जैसा हो तो पूछकर और साफ़ हो तो सीधे नेविगेशन चालू करता है।'
+                )}
+              </li>
+              <li>
+                {pick(
+                  language,
+                  '1-hour continuous listening mode with a dedicated Stop button and "Hey Naina" wake word.',
+                  '1 घंटे तक लगातार सुनने वाला मोड, अलग Stop बटन और "Hey Naina" वेक वर्ड के साथ।'
+                )}
+              </li>
+              <li>
+                {pick(
+                  language,
+                  'Offline apps, camera, time/date, internet status, bilingual Hindi & English voice, and secure HTTPS AI backend.',
+                  'ऑफ़लाइन ऐप्स, कैमरा, समय/तारीख, इंटरनेट स्थिति, हिंदी और अंग्रेज़ी आवाज़, और सुरक्षित HTTPS AI बैकएंड।'
+                )}
+              </li>
+            </ul>
           </SettingsSectionCard>
         </div>
       </div>

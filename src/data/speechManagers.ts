@@ -147,7 +147,7 @@ export interface SpeechCallbacks {
   onRms: (rmsDb: number) => void;
   onPartial: (text: string) => void;
   onFinal: (text: string) => void;
-  onError: (message: string) => void;
+  onError: (message: string, errorCode?: string) => void;
   onEnd: () => void;
 }
 
@@ -270,7 +270,7 @@ export class WebSpeechController {
                   'Could not capture voice input. Try again or type a command below.',
                   'वॉइस इनपुट नहीं हो सका। फिर से प्रयास करें या नीचे कमांड लिखें।'
                 );
-        callbacks.onError(msg);
+        callbacks.onError(msg, event.error);
       };
 
       recognition.onend = () => {

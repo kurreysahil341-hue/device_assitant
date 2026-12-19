@@ -51,6 +51,16 @@ sealed interface CommandIntent {
         override val requiresInternet: Boolean = false
     }
 
+    data object GetCreatorInfo : CommandIntent {
+        override val requiresInternet: Boolean = false
+    }
+
+    data class NavigatePlace(
+        val query: String
+    ) : CommandIntent {
+        override val requiresInternet: Boolean = true
+    }
+
     data class WebSearch(
         val query: String,
         val engine: WebSearchEngine = WebSearchEngine.GOOGLE

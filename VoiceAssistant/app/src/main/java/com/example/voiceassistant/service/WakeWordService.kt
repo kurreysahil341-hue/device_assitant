@@ -31,6 +31,7 @@ import com.example.voiceassistant.domain.intent.CommandProcessor
 import com.example.voiceassistant.domain.intent.WakeWordDetector
 import com.example.voiceassistant.domain.model.AssistantLanguage
 import com.example.voiceassistant.domain.model.CommandExecutionResult
+import com.example.voiceassistant.domain.model.ContactMatch
 import com.example.voiceassistant.domain.model.PendingCallRequest
 import com.example.voiceassistant.domain.repository.HistoryRepository
 import com.example.voiceassistant.domain.repository.NetworkRepository
@@ -82,6 +83,7 @@ class WakeWordService : Service() {
     private var isCommandListenMode = false
     private var commandRetryCount = 0
     private var bgPendingCall: PendingCallRequest? = null
+    private var bgContactSelection: List<ContactMatch>? = null
     private var bgIncomingCallPending = false
     private var currentLanguage: AssistantLanguage = AssistantLanguage.ENGLISH
     private var isWakeEnabled: Boolean = true
@@ -193,6 +195,7 @@ class WakeWordService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            wakeWordCoordinator.endActiveSession()
             serviceScope.launch {
                 settingsRepository.setWakeWordEnabled(false)
                 stopGracefully()
@@ -402,6 +405,10 @@ class WakeWordService : Service() {
             if (isCommandListenMode &&
                 (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
             ) {
+                if (wakeWordCoordinator.isSessionActive() && !wakeWordCoordinator.isNainaSleeping.value) {
+                    scheduleListen(delayMs = 260L)
+                    return
+                }
                 if (commandRetryCount < 1) {
                     commandRetryCount++
                     scheduleListen(delayMs = 260L)
@@ -414,7 +421,7 @@ class WakeWordService : Service() {
             }
             val retryDelay = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 220L
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 280L
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
                 SpeechRecognizer.ERROR_AUDIO -> 750L
                 else -> 500L
@@ -490,6 +497,7 @@ class WakeWordService : Service() {
                 CommandProcessor.parseInterruptCommand(candidate).first ||
                 CommandProcessor.isStopSessionCommand(candidate) ||
                 (bgPendingCall != null && CommandProcessor.parseVoiceConfirmation(candidate) != null) ||
+                (bgContactSelection != null && CommandProcessor.parseContactSelectionChoice(candidate, bgContactSelection.orEmpty()) != null) ||
                 ((bgIncomingCallPending || wakeWordCoordinator.isIncomingCallRinging.value) &&
                     CommandProcessor.parseIncomingCallDecision(candidate) != null)
         } ?: candidates.first()
@@ -558,7 +566,8 @@ class WakeWordService : Service() {
             return
         }
 
-        // Play activation tone exactly once when "Hey Naina" triggers
+        // Play activation tone exactly once and keep active for 1 hour until stopped
+        wakeWordCoordinator.startOneHourSession()
         wakeWordCoordinator.playActivationChime()
 
         if (wakeWordCoordinator.isAppInForeground.value) {
@@ -589,6 +598,7 @@ class WakeWordService : Service() {
             wakeWordCoordinator.setNainaSleeping(true)
             isCommandListenMode = false
             bgPendingCall = null
+            bgContactSelection = null
             textToSpeechManager.stop()
             if (settings.autoSpeakResponses) {
                 textToSpeechManager.speak(pick(language, "Paused.", "बंद हो गई।"), language)
@@ -616,6 +626,7 @@ class WakeWordService : Service() {
         if (interrupted) {
             textToSpeechManager.stop()
             bgPendingCall = null
+            bgContactSelection = null
             if (trailingAfterInterrupt.isNotBlank()) {
                 executeBackgroundCommand(trailingAfterInterrupt)
                 return
@@ -639,6 +650,7 @@ class WakeWordService : Service() {
         if (CommandProcessor.isStopSessionCommand(clean)) {
             isCommandListenMode = false
             bgPendingCall = null
+            bgContactSelection = null
             bgIncomingCallPending = false
             if (settings.autoSpeakResponses) {
                 textToSpeechManager.speak(pick(language, "Okay.", "ठीक है।"), language)
@@ -666,6 +678,35 @@ class WakeWordService : Service() {
                     return
                 }
                 null -> Unit
+            }
+        }
+
+        val selectionMatches = bgContactSelection
+        if (!selectionMatches.isNullOrEmpty()) {
+            val chosen = CommandProcessor.parseContactSelectionChoice(clean, selectionMatches)
+            val chosenPhone = chosen?.phoneNumbers?.firstOrNull()?.number
+            if (chosen != null && !chosenPhone.isNullOrBlank()) {
+                bgContactSelection = null
+                bgPendingCall = null
+                isCommandListenMode = false
+                val useDirectCall = settings.preferDirectCall &&
+                    offlineCommandRepository.hasCallPhonePermission()
+                val callIntent = offlineCommandRepository.buildCallIntent(
+                    phoneNumber = chosenPhone,
+                    useDirectCall = useDirectCall
+                )
+                val spoken = if (useDirectCall) {
+                    pick(language, "Calling ${chosen.displayName}.", "${chosen.displayName} को कॉल कर रही हूँ।")
+                } else {
+                    pick(language, "Opening dialer.", "डायलर खोल रही हूँ।")
+                }
+                historyRepository.addEntry("Call ${chosen.displayName}", spoken, isOffline = true)
+                if (settings.autoSpeakResponses) {
+                    textToSpeechManager.speak(spoken, language)
+                }
+                launchSafeFromService(callIntent)
+                scheduleListen(delayMs = 1500L)
+                return
             }
         }
 
@@ -738,24 +779,20 @@ class WakeWordService : Service() {
                 }
 
                 is CommandExecutionResult.NeedsContactSelection -> {
-                    val firstMatch = result.matches.firstOrNull()
-                    val firstPhone = firstMatch?.phoneNumbers?.firstOrNull()?.number
-                    if (firstMatch != null && !firstPhone.isNullOrBlank()) {
-                        bgPendingCall = PendingCallRequest(
-                            displayName = firstMatch.displayName,
-                            phoneNumber = firstPhone,
-                            hasCallPermission = offlineCommandRepository.hasCallPhonePermission()
-                        )
+                    if (result.matches.isNotEmpty()) {
+                        bgContactSelection = result.matches
+                        bgPendingCall = null
                         isCommandListenMode = true
-                        val prompt = pick(
-                            command.language,
-                            "Call ${firstMatch.displayName}? Yes or No?",
-                            "${firstMatch.displayName} को कॉल करूँ? हाँ या ना?"
-                        )
+                        val optionsText = result.matches
+                            .take(3)
+                            .mapIndexed { idx, c -> "${idx + 1} ${c.displayName}" }
+                            .joinToString(", ")
+                        val prompt = "${result.promptMessage} $optionsText"
                         val spoke = settings.autoSpeakResponses &&
                             textToSpeechManager.speak(prompt, command.language)
                         waitForTtsThenContinueInBackground(spoke)
                     } else {
+                        bgContactSelection = null
                         isCommandListenMode = false
                         scheduleListen(delayMs = 1000L)
                     }
@@ -946,7 +983,7 @@ class WakeWordService : Service() {
             .setSilent(true)
             .addAction(
                 0,
-                pick(language, "Pause", "रोकें"),
+                pick(language, "Stop", "बंद करें"),
                 stopPendingIntent
             )
             .build()

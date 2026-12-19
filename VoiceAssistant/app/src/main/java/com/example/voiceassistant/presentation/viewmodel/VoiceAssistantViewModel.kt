@@ -272,11 +272,27 @@ class VoiceAssistantViewModel @Inject constructor(
                     is SpeechEvent.Error -> {
                         val isQuietTimeout = event.errorCode == SpeechRecognizer.ERROR_NO_MATCH ||
                             event.errorCode == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                        if (handsFreeSessionActive && isQuietTimeout) {
+                        val sessionAlive = handsFreeSessionActive &&
+                            wakeWordCoordinator.isSessionActive() &&
+                            !wakeWordCoordinator.isNainaSleeping.value &&
+                            hasRecordAudioCached
+                        if (sessionAlive && isQuietTimeout) {
+                            viewModelScope.launch {
+                                delay(220L)
+                                if (handsFreeSessionActive &&
+                                    wakeWordCoordinator.isSessionActive() &&
+                                    !wakeWordCoordinator.isNainaSleeping.value
+                                ) {
+                                    startListening(hasRecordAudioPermission = true)
+                                }
+                            }
+                        } else if (handsFreeSessionActive && isQuietTimeout) {
                             handsFreeSessionActive = false
+                            wakeWordCoordinator.endActiveSession()
                             _uiState.update { it.copy(status = AssistantStatus.Idle) }
                         } else {
                             handsFreeSessionActive = false
+                            wakeWordCoordinator.endActiveSession()
                             _uiState.update {
                                 it.copy(
                                     status = AssistantStatus.Error(event.message),
@@ -317,6 +333,7 @@ class VoiceAssistantViewModel @Inject constructor(
             return
         }
         wakeWordCoordinator.setNainaSleeping(false)
+        wakeWordCoordinator.startOneHourSession()
         handsFreeSessionActive = hasRecordAudioPermission
         syncForegroundBusyFlag()
         if (trailingCommand.isNotBlank()) {
@@ -364,10 +381,25 @@ class VoiceAssistantViewModel @Inject constructor(
     fun stopListeningOrSpeaking() {
         handsFreeSessionActive = false
         launchedExternalActivity = false
+        wakeWordCoordinator.endActiveSession()
         speechRecognitionManager.cancel()
         textToSpeechManager.stop()
         _uiState.update { it.copy(status = AssistantStatus.Idle) }
         syncForegroundBusyFlag()
+    }
+
+    fun stopAssistantCompletely() {
+        handsFreeSessionActive = false
+        launchedExternalActivity = false
+        wakeWordCoordinator.endActiveSession()
+        wakeWordCoordinator.setNainaSleeping(false)
+        speechRecognitionManager.cancel()
+        textToSpeechManager.stop()
+        _uiState.update { it.copy(status = AssistantStatus.Idle) }
+        syncForegroundBusyFlag()
+        viewModelScope.launch {
+            settingsRepository.setWakeWordEnabled(false)
+        }
     }
 
     fun handleCommandText(rawText: String) {
@@ -514,12 +546,12 @@ class VoiceAssistantViewModel @Inject constructor(
             }
         }
 
-        // Hands-free voice selection for multiple contacts
+        // Hands-free voice selection for multiple/similar contacts -> call immediately once clarified!
         currentState.contactSelectionState?.let { selection ->
             val chosen = CommandProcessor.parseContactSelectionChoice(cleanText, selection.matches)
             val phone = chosen?.phoneNumbers?.firstOrNull()?.number
             if (chosen != null && !phone.isNullOrBlank()) {
-                onContactNumberSelected(chosen.displayName, phone)
+                placeImmediateCall(chosen.displayName, phone, forceDialerFallback = false)
                 return
             }
         }
@@ -736,16 +768,28 @@ class VoiceAssistantViewModel @Inject constructor(
 
     fun onConfirmCall(forceDialerFallback: Boolean = false) {
         val request = _uiState.value.pendingCallRequest ?: return
+        placeImmediateCall(
+            displayName = request.displayName,
+            phoneNumber = request.phoneNumber,
+            forceDialerFallback = forceDialerFallback
+        )
+    }
+
+    private fun placeImmediateCall(
+        displayName: String?,
+        phoneNumber: String,
+        forceDialerFallback: Boolean = false
+    ) {
         val settings = _uiState.value.settings
         val language = settings.preferredLanguage
         val useDirectCall = !forceDialerFallback && settings.preferDirectCall &&
             offlineCommandRepository.hasCallPhonePermission()
 
         val callIntent = offlineCommandRepository.buildCallIntent(
-            phoneNumber = request.phoneNumber,
+            phoneNumber = phoneNumber,
             useDirectCall = useDirectCall
         )
-        val targetLabel = request.displayName ?: request.phoneNumber
+        val targetLabel = displayName ?: phoneNumber
         val spoken = if (useDirectCall) {
             pick(language, "Calling $targetLabel.", "$targetLabel को कॉल कर रही हूँ।")
         } else {
@@ -762,6 +806,7 @@ class VoiceAssistantViewModel @Inject constructor(
         launchedExternalActivity = true
         _uiState.update {
             it.copy(
+                contactSelectionState = null,
                 pendingCallRequest = null,
                 lastResponseText = spoken,
                 status = AssistantStatus.Idle
@@ -852,13 +897,17 @@ class VoiceAssistantViewModel @Inject constructor(
     fun toggleWakeWord() {
         if (wakeWordCoordinator.isNainaSleeping.value) {
             wakeWordCoordinator.setNainaSleeping(false)
+            wakeWordCoordinator.startOneHourSession()
             wakeWordCoordinator.playActivationChime()
             return
         }
         val nextEnabled = !_uiState.value.settings.wakeWordEnabled
         if (nextEnabled) {
             wakeWordCoordinator.setNainaSleeping(false)
+            wakeWordCoordinator.startOneHourSession()
             wakeWordCoordinator.playActivationChime()
+        } else {
+            wakeWordCoordinator.endActiveSession()
         }
         viewModelScope.launch {
             settingsRepository.setWakeWordEnabled(nextEnabled)
